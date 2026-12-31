@@ -12,7 +12,7 @@ Status: planning; all milestones below are unimplemented unless explicitly marke
 
 Gate: documented reproducible build and test invocation; known baseline workload and independently recorded expected outputs.
 
-## 0.1 — Native Persian core
+## 0.1 — Native multilingual core
 
 - [ ] Reuse Blood container and font facilities where correct; enforce bounded object, stream and CMap work.
 - [ ] Implement length-aware ToUnicode and Encoding CMaps, codespace ranges, inheritance, CID/GID resolution, simple-font encodings and width lookup.
@@ -27,7 +27,7 @@ Gate: exact results on declared recoverable gold fixtures, zero silent omission 
 ## 0.2 — Font intelligence
 
 - [ ] Reverse cmap candidate sets, stale-map detection and independently specified mapping arbitration.
-- [ ] Offline PersianFontDB generator with licensed fonts, digests, candidate sequences and provenance.
+- [ ] Offline multilingual font recovery registry generator with licensed fonts, digests, candidate sequences and provenance.
 - [ ] GSUB-derived candidates and exact outline fingerprints; bounded approximate matching only if validated.
 - [ ] Extend support for difficult subset fonts, CFF and legacy fonts according to measured demand.
 

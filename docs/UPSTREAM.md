@@ -34,7 +34,7 @@ Historical reports to reverify and turn into independent or license-cleared test
 
 - [Blood #767](https://github.com/anomalyco/blood/pull/767): reject unsupported font decoding rather than return raw codes.
 - [PDF Oxide #594](https://github.com/yfedoseev/pdf_oxide/issues/594): distinguish rendered and intrinsic advance.
-- [PDF Oxide #1109](https://github.com/yfedoseev/pdf_oxide/issues/1109): preserve legitimate Persian word boundaries.
+- [PDF Oxide #1109](https://github.com/yfedoseev/pdf_oxide/issues/1109): preserve legitimate word boundaries in cursive scripts.
 - [PDF Oxide #758](https://github.com/yfedoseev/pdf_oxide/issues/758): avoid missing native text.
 - [PDF-inspector #334](https://github.com/firecrawl/pdf-inspector/pull/334) and [#552](https://github.com/firecrawl/pdf-inspector/pull/552): avoid unconditional per-show reversal; validate line-level reconstruction.
 - [lopdf #766](https://github.com/J-F-Liu/lopdf/pull/766): bounded object-stream offset handling.

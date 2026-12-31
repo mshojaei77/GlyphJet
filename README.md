@@ -10,7 +10,7 @@ A performance-first, multilingual PDF extraction engine being built entirely in 
 
 > **Status:** Design and initial development. The extraction engine, binaries and Python package are not yet available. No performance or accuracy claims have been independently measured.
 
-GlyphJet aims to make native PDF extraction exceptionally fast without sacrificing the fidelity of text, numbers, reading order or tables. Persian and Arabic PDFs are first-class engineering workloads, not an afterthought.
+GlyphJet aims to make native PDF extraction exceptionally fast without sacrificing the fidelity of text, numbers, reading order or tables. It is designed for documents across languages, scripts, writing directions and font encodings.
 
 ## Why GlyphJet?
 
@@ -22,19 +22,13 @@ GlyphJet is designed around three principles:
 - **Faithful reconstruction:** PDF CMaps, CID fonts, embedded-font evidence, mixed-direction text, positioning and source-established Unicode controls.
 - **Verifiable output:** preserve source occurrence identity, expose unresolved content and measure extraction quality alongside speed.
 
-Illustrative Persian acceptance case (not actual parser output):
-
-| Intended text | Defective extraction example |
-| --- | --- |
-| مبلغ تسهیلات ۱۲۰٬۰۰۰ تومان است. | مب لغ تسه یلات ۰۰۰٬۰۲۱ تو مان است. |
-
 ## Planned capabilities
 
 | Capability | Scope |
 | --- | --- |
 | Native text and positioned JSON | Initial release |
 | ToUnicode, Encoding CMaps, Type0/CID fonts | Initial release |
-| Persian/Arabic logical reading order and word boundaries | Initial release |
+| Multilingual logical reading order, bidirectional text and word boundaries | Initial release |
 | Font arbitration, reverse cmap, GSUB-derived recovery and fingerprints | Subsequent recovery milestone |
 | Layout, vector tables and character-to-cell lineage | Subsequent structural milestone |
 | Markdown and HTML | After structural acceptance |
@@ -77,7 +71,7 @@ glyphjet ./documents --threads 8
 
 The goal is to lead equivalent-output workloads against PyMuPDF, PDF Oxide, PDF-inspector, Docling PDF and native Blood alternatives. Results will be published only after reproducible measurements, with pinned versions, hardware, CPU budgets, correctness gates and failure counts. Cache hits will be reported separately.
 
-See [benchmark protocol](docs/BENCHMARKS.md) and [Persian correctness suite](docs/PERSIAN_BENCH.md). There is no leaderboard yet.
+See [benchmark protocol](docs/BENCHMARKS.md) and [Unicode correctness suite](docs/UNICODE_BENCH.md). There is no leaderboard yet.
 
 ## Documentation
 

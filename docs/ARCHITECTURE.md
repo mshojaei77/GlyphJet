@@ -25,9 +25,9 @@ Offline font registry generation may use FontTools and HarfBuzz. Registry entrie
 
 ## Text and direction
 
-Distinguish original source observations, evidence-supported logical transcription and optional normalized search projection. Preserve established digit scripts, punctuation, ZWNJ/ZWJ, combining marks and ligatures. Do not automatically NFKC or rewrite Arabic/Persian characters in faithful output.
+Distinguish original source observations, evidence-supported logical transcription and optional normalized search projection. Preserve established digit scripts, punctuation, ZWNJ/ZWJ, combining marks and ligatures. Do not automatically NFKC or rewrite script-specific characters in faithful output.
 
-Use forward UAX #9 with independent conformance tests. PDF inverse visual-to-logical ordering is not unique: compare source, spatial and bounded inverse candidates, validate against geometry and forward ordering, and flag remaining ambiguity. No unconditional reversal per operator. Preserve source controls without placeholder collisions. Word boundaries require source spaces, spacing adjustments, font metrics and cluster evidence, not a blanket Arabic-letter rule.
+Use forward UAX #9 with independent conformance tests. PDF inverse visual-to-logical ordering is not unique: compare source, spatial and bounded inverse candidates, validate against geometry and forward ordering, and flag remaining ambiguity. No unconditional reversal per operator. Preserve source controls without placeholder collisions. Word boundaries require source spaces, spacing adjustments, font metrics and cluster evidence, not a blanket script-based rule.
 
 ## Compact source inventory
 
@@ -55,7 +55,7 @@ Optional future persistent cache keys include source digest, build identity, opt
 src/         container, cmap, font, interpreter, glyph, bidi, words, recovery, extract, cli
 data/        versioned Unicode, Adobe and font-registry assets
 tools/       offline fixture and registry generation
-tests/       mapping, Persian, geometry, structural, malformed
+tests/       mapping, multilingual, geometry, structural, malformed
 benchmarks/  adapters, kernels, corpus manifests, raw results
 ```
 
