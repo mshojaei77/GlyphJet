@@ -1,12 +1,13 @@
 # Roadmap
 
-Status: foundation in progress. The initial ASCII CLI slice remains supported, and a bounded `bfchar`/`bfrange` ToUnicode path now reaches a synthetic Type0/CID PDF through page-scoped font resources. This does not establish general composite-font support: Encoding CMaps, CID/GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction remain incomplete. No performance claims have been measured.
+Status: foundation in progress. The initial ASCII CLI slice remains supported, and a bounded `bfchar`/`bfrange` ToUnicode path now reaches a synthetic Type0/CID PDF through page-scoped font resources. This does not establish general composite-font support: Encoding CMaps, CID/GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction remain incomplete. A synthetic smoke timing exists; no real-corpus or competitive performance results have been measured.
 
 ## 0 — Foundation
 
 - [x] Resolve Blood v0.0.28 to commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`; pin compiler and `pdf` dependency. Verify native Windows x64 test/build commands.
 - [x] Establish a minimal native API and CLI; build and run the Windows x64 executable.
 - [x] Add an independent synthetic one-page ASCII PDF fixture and a regression test for extraction and rejection of raw non-ASCII bytes.
+- [x] Add a reproducible native in-memory extraction benchmark driver and synthetic Type0 fixture generator; no real-font or competitive performance claim is established.
 - [ ] Expand the fixture generator and baseline adapters; measure baseline parsing, extraction and failures.
 - [ ] Review each proposed upstream file, asset and license before porting; update the provenance ledger.
 - [ ] Measure baseline container parsing and extraction, including failures.

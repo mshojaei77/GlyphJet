@@ -33,8 +33,20 @@ blood build glyphjet.main -o .\build\glyphjet.exe
 
 The CLI accepts exactly one PDF path. It writes extracted bytes to stdout and returns a nonzero exit code for a read failure, invalid PDF, or unsupported text encoding.
 
+## Local native benchmark
+
+The benchmark target measures repeated in-memory parsing and extraction. It excludes process startup and PDF file reads. An optional gold file is checked before timed samples.
+
+```powershell
+python .\benchmarks\generate_type0.py .\build\type0-1000.pdf --glyphs 1000
+blood build glyphjet.bench.main -o .\build\glyphjet-bench.exe --release
+.\build\glyphjet-bench.exe .\build\type0-1000.pdf .\build\type0-1000.pdf.gold
+```
+
+The generated fixture is synthetic and contains no embedded font. See [the benchmark protocol](BENCHMARKS.md) before interpreting results.
+
 ## Current support boundary
 
 The implemented path uses Blood's bounded PDF container parser, page traversal and stream decoding, plus GlyphJet's native content reader. The CLI bounds file reads to the parser's 512 MiB input limit. It supports simple 7-bit text from single-byte fonts and a narrow Type0/CID path when a direct `/ToUnicode` CMap supplies the source-code mapping. Output remains content-stream order; simple-font bytes above `0x7F` are rejected rather than guessed as Unicode.
 
-The end-to-end Type0 regression uses a synthetic PDF and a one-entry CMap; it is not an independently licensed-font fixture or evidence of broad compatibility. Encoding CMaps, CID/GID mapping, widths, embedded-font recovery, Forms, full text-state geometry, positioned output, source occurrence accounting and logical reading-order reconstruction are not implemented. Malformed or unmapped Type0 text fails explicitly. No performance measurement has been made.
+The end-to-end Type0 regression uses a synthetic PDF and a one-entry CMap; it is not an independently licensed-font fixture or evidence of broad compatibility. Encoding CMaps, CID/GID mapping, widths, embedded-font recovery, Forms, full text-state geometry, positioned output, source occurrence accounting and logical reading-order reconstruction are not implemented. Malformed or unmapped Type0 text fails explicitly. The smoke benchmark is synthetic and does not establish real-corpus or competitive performance.

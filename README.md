@@ -8,7 +8,7 @@ A performance-first, multilingual PDF extraction engine being built entirely in 
 [![Language: Blood](https://img.shields.io/badge/language-Blood-b91c1c)](https://github.com/anomalyco/blood)
 [![Status: Pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](ROADMAP.md)
 
-> **Status:** Initial native development. The CLI handles simple 7-bit text from single-byte fonts and a narrow Type0/CID `/ToUnicode` path covered by a synthetic PDF fixture. No binaries or Python package are released, and no performance claims have been measured.
+> **Status:** Initial native development. The CLI handles simple 7-bit text from single-byte fonts and a narrow Type0/CID `/ToUnicode` path covered by a synthetic PDF fixture. No binaries or Python package are released. A synthetic smoke timing exists; no real-corpus or competitive performance results have been measured.
 
 The current CLI path uses the pinned Blood package for PDF container, page and stream primitives, then runs GlyphJet's native content reader. It emits content-stream-order UTF-8 for supported simple-font ASCII and Type0/CID text with a valid direct `/ToUnicode` CMap. Missing or malformed Type0 mappings are reported rather than returned as raw bytes. Encoding-CMap/CID/GID arbitration, embedded-font recovery, Forms, positioned output and reading-order reconstruction remain unsupported. See [build instructions and the support boundary](docs/BUILDING.md).
 
