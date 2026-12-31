@@ -10,7 +10,7 @@ Baseline candidates: PyMuPDF/MuPDF, pdf_oxide, pdf-inspector, docling-pdf (or ve
 
 ## Corpus
 
-Use independently generated gold fixtures, held-out public native PDFs, large manuals and diverse real-world layouts. Evaluate Persian/Arabic separately; see [Persian suite](PERSIAN_BENCH.md). Select relevant subsets of veraPDF, Mozilla PDF.js, Stressful PDF Corpus, SafeDocs and structured benchmarks such as OmniDocBench or OpenDataLoader. Verify corpus licenses before downloading or redistributing; record source, digest, page count, characteristics and ground-truth provenance. Do not tune against held-out data. No confidential documents.
+Use independently generated gold fixtures, held-out public native PDFs, large manuals and diverse real-world layouts. Report results by script, writing direction and document complexity; see the [Unicode correctness suite](UNICODE_BENCH.md). Select relevant subsets of veraPDF, Mozilla PDF.js, Stressful PDF Corpus, SafeDocs and structured benchmarks such as OmniDocBench or OpenDataLoader. Verify corpus licenses before downloading or redistributing; record source, digest, page count, characteristics and ground-truth provenance. Do not tune against held-out data. No confidential documents.
 
 ## Quality gates
 

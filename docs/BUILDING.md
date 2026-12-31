@@ -37,4 +37,4 @@ The CLI accepts exactly one PDF path. It writes extracted bytes to stdout and re
 
 The implemented path uses Blood's bounded PDF container parser, page traversal, and raw text extractor. The CLI bounds file reads to the parser's 512 MiB input limit. Extraction is intentionally limited to simple 7-bit text from single-byte fonts and emits content-stream-order output. Extracted bytes above `0x7F` are rejected rather than being presented as valid Unicode.
 
-ToUnicode and Encoding CMaps, Type0/CID and embedded-font decoding, Form XObjects, positioned output, logical reading-order reconstruction, and Persian/Arabic support are not implemented. The successful fixture is a synthetic one-page Helvetica PDF; it is not evidence of broader compatibility or performance.
+ToUnicode and Encoding CMaps, Type0/CID and embedded-font decoding, Form XObjects, positioned output, and logical reading-order reconstruction are not implemented. The successful fixture is a synthetic one-page Helvetica PDF; it is not evidence of broader compatibility or performance.

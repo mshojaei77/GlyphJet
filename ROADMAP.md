@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: foundation in progress. The initial ASCII-only native slice is implemented; all broader mapping, Persian, structural and performance milestones remain incomplete unless marked below with evidence. Versions are sequencing labels, not delivery dates. Correctness, resource bounds and profiling start at milestone 0.
+Status: foundation in progress. The initial ASCII-only native slice is implemented; broader Unicode mapping, font recovery, structural and performance milestones remain incomplete unless marked below with evidence. Versions are sequencing labels, not delivery dates. Correctness, resource bounds and profiling start at milestone 0.
 
 ## 0 — Foundation
 
@@ -13,22 +13,23 @@ Status: foundation in progress. The initial ASCII-only native slice is implement
 
 Gate: build and test invocations and one independently specified expected output are documented. Reproducible cross-build checks and baseline measurements remain pending.
 
-## 0.1 — Native Persian core
+## 0.1 — Native Multilingual Core
 
 - [ ] Reuse Blood container and font facilities where correct; enforce bounded object, stream and CMap work.
 - [ ] Implement length-aware ToUnicode and Encoding CMaps, codespace ranges, inheritance, CID/GID resolution, simple-font encodings and width lookup.
 - [ ] Decode Unicode sequences, surrogate pairs and ligatures without silent loss.
+- [ ] Establish the Unicode Correctness Suite with independent gold fixtures and protected clean regressions.
 - [ ] Interpret text state and transformations, TJ numeric operands, Form XObjects and marked content/ActualText.
 - [ ] Preserve occurrence identities, positioned glyphs and explicit unresolved mappings.
-- [ ] Implement cluster-aware logical reconstruction and geometry-supported RTL, mixed numbers, word boundaries and source ZWNJ preservation.
+- [ ] Implement Bidirectional Text Reconstruction with clusters, geometry, mixed-direction numeric runs, word boundaries and source-control preservation.
 - [ ] Deliver CLI and native API for plain text and positioned JSON.
 
 Gate: exact results on declared recoverable gold fixtures, zero silent omission or false repair on protected fixtures, bounded failure on unsupported input, and reproducible timing. No OCR or foreign parser fallback.
 
-## 0.2 — Font intelligence
+## 0.2 — Intelligent Font Recovery
 
 - [ ] Reverse cmap candidate sets, stale-map detection and independently specified mapping arbitration.
-- [ ] Offline PersianFontDB generator with licensed fonts, digests, candidate sequences and provenance.
+- [ ] Build the Multilingual Font Recovery Registry from licensed fonts, digests, candidate sequences and provenance.
 - [ ] GSUB-derived candidates and exact outline fingerprints; bounded approximate matching only if validated.
 - [ ] Extend support for difficult subset fonts, CFF and legacy fonts according to measured demand.
 
