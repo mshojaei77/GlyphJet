@@ -1,0 +1,7 @@
+Package {
+    name: "glyphjet"
+    version: "0.1.0"
+    entry: "glyphjet.main"
+    toolchain: "0.0.28"
+    deps: [Dep { name: "pdf", source: .Blood }]
+}

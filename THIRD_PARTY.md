@@ -1,6 +1,14 @@
 # Third-party provenance
 
-**Current imported-code/data inventory: none.** Research references are listed in [docs/UPSTREAM.md](docs/UPSTREAM.md). Linking a repository is not importing or clearing its implementation.
+**No upstream code or data is vendored or ported.** The direct runtime package below is fetched by Blood rather than copied into this repository. Research references are listed in [docs/UPSTREAM.md](docs/UPSTREAM.md). Linking a repository is not importing or clearing its implementation.
+
+## Direct runtime dependency
+
+| Package | Pinned source | License observed at pinned revision | Use |
+|---|---|---|---|
+| Blood `pdf` 0.1.0 | `anomalyco/blood`, `pkg/pdf`, commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`; lock digest is recorded in `package.lock` | MIT, Copyright (c) 2026 Anomaly; root `LICENSE` | PDF container parsing, page traversal, bounded ASCII single-byte text extraction |
+
+This dependency is not GlyphJet's final text path: the current slice rejects non-ASCII output, and Blood's package documents missing ToUnicode/CMap, Type0/CID, and embedded-font decoding. Recheck notices and licensing before vendoring or redistributing third-party source.
 
 Original GlyphJet material is MIT-licensed. Imported code, translations, generated assets, test fixtures, fonts and Unicode data must retain applicable notices and licenses. Root licenses do not establish clearance for every file.
 

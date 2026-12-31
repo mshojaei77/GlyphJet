@@ -2,7 +2,7 @@
 
 GlyphJet is in initial development. Contributions to the native runtime, independent fixtures, benchmark methodology and documentation are welcome.
 
-Read the [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md) and [provenance policy](THIRD_PARTY.md) before starting. Keep changes focused and avoid broad refactors. The planned compiler pin is Blood v0.0.28; exact build/test commands will be documented once validated. Do not assume an unimplemented CLI is available.
+Read the [roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [build instructions](docs/BUILDING.md) and [provenance policy](THIRD_PARTY.md) before starting. Keep changes focused and avoid broad refactors. Blood v0.0.28 and the `pdf` dependency are pinned. The current CLI supports only a narrow ASCII text path; do not imply Unicode, composite-font, or Persian support.
 
 ## Pull requests
 

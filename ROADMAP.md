@@ -1,16 +1,17 @@
 # Roadmap
 
-Status: planning; all milestones below are unimplemented unless explicitly marked complete with evidence. Versions are sequencing labels, not delivery dates. Correctness, resource bounds and profiling start at milestone 0.
+Status: foundation in progress. The initial ASCII-only native slice is implemented; all broader mapping, Persian, structural and performance milestones remain incomplete unless marked below with evidence. Versions are sequencing labels, not delivery dates. Correctness, resource bounds and profiling start at milestone 0.
 
 ## 0 — Foundation
 
-- [ ] Resolve the Blood v0.0.28 tag to an immutable revision; pin compiler, standard library and packages. Verify actual build commands and supported targets.
-- [ ] Establish minimal native library and CLI skeleton; validate reproducible builds.
-- [ ] Create independent fixture generator, regression harness and baseline adapters.
+- [x] Resolve Blood v0.0.28 to commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`; pin compiler and `pdf` dependency. Verify native Windows x64 test/build commands.
+- [x] Establish a minimal native API and CLI; build and run the Windows x64 executable.
+- [x] Add an independent synthetic one-page ASCII PDF fixture and a regression test for extraction and rejection of raw non-ASCII bytes.
+- [ ] Expand the fixture generator and baseline adapters; measure baseline parsing, extraction and failures.
 - [ ] Review each proposed upstream file, asset and license before porting; update the provenance ledger.
 - [ ] Measure baseline container parsing and extraction, including failures.
 
-Gate: documented reproducible build and test invocation; known baseline workload and independently recorded expected outputs.
+Gate: build and test invocations and one independently specified expected output are documented. Reproducible cross-build checks and baseline measurements remain pending.
 
 ## 0.1 — Native Persian core
 

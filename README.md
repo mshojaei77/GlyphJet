@@ -8,7 +8,9 @@ A performance-first, multilingual PDF extraction engine being built entirely in 
 [![Language: Blood](https://img.shields.io/badge/language-Blood-b91c1c)](https://github.com/anomalyco/blood)
 [![Status: Pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](ROADMAP.md)
 
-> **Status:** Design and initial development. The extraction engine, binaries and Python package are not yet available. No performance or accuracy claims have been independently measured.
+> **Status:** Initial native development. A local CLI/library slice handles simple 7-bit text from single-byte PDF fonts. No binaries or Python package are released, and no performance claims have been measured.
+
+The current path is intentionally narrow: it uses the pinned Blood PDF package, returns content-stream-order ASCII bytes, and rejects extracted bytes above `0x7F`. ToUnicode/CMaps, composite fonts, Forms, Unicode reconstruction, reading-order repair, and Persian/Arabic support are not implemented. See [build instructions and the support boundary](docs/BUILDING.md).
 
 GlyphJet aims to make native PDF extraction exceptionally fast without sacrificing the fidelity of text, numbers, reading order or tables. Persian and Arabic PDFs are first-class engineering workloads, not an afterthought.
 
@@ -61,17 +63,17 @@ flowchart TD
 
 The engine will reuse the smallest suitable, license-cleared upstream mechanisms rather than fork a general-purpose PDF toolkit.
 
-## Proposed developer experience
+## Current developer experience
 
-The following commands describe the intended interface; they are not available yet.
+On Windows x64, with the pinned prerequisites configured:
 
-```sh
-glyphjet document.pdf
-glyphjet document.pdf --format json
-glyphjet document.pdf --pages 1-10
-glyphjet document.pdf --format markdown
-glyphjet ./documents --threads 8
+```powershell
+blood test
+blood build glyphjet.main -o .\build\glyphjet.exe
+.\build\glyphjet.exe .\document.pdf
 ```
+
+The CLI accepts one PDF path and writes supported text bytes to stdout. JSON, page selection, directory input, and the broader planned interface are not available.
 
 ## Benchmarks
 
@@ -82,6 +84,7 @@ See [benchmark protocol](docs/BENCHMARKS.md) and [Persian correctness suite](doc
 ## Documentation
 
 - [Roadmap](ROADMAP.md) — delivery milestones and acceptance gates
+- [Building](docs/BUILDING.md) — pinned toolchain and verified commands
 - [Architecture](docs/ARCHITECTURE.md) — runtime design and invariants
 - [Upstream adoption map](docs/UPSTREAM.md) — source references and porting priorities
 - [Third-party provenance](THIRD_PARTY.md) — licensing and clearance rules
