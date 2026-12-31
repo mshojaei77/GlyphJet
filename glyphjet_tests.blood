@@ -154,6 +154,58 @@ test "extracts strings from TJ arrays without inventing spaces" {
     assert std.bytes.eq(text.view_of(), b"Hello GlyphJet\n\x0c")
 }
 
+test "rejects nested TJ arrays instead of silently dropping surrounding strings" {
+    let pdf = one_page_ascii_pdf()
+    let stream_start = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"BT /F1 12 Tf")
+    assert stream_start < pdf.len()
+    let replacement = b"BT /F1 12 Tf [(A) [(B)] (C)] TJ ET"
+    assert replacement.len() <= 45u64
+    for i in 0..replacement.len() {
+        pdf[stream_start + i] = replacement[i]
+    }
+    for i in replacement.len()..45u64 {
+        pdf[stream_start + i] = 32u8
+    }
+    let outer = std.bytes.find(replacement, 0u64, replacement.len(), b"[")
+    let nested = std.bytes.find(replacement, outer + 1u64, replacement.len(), b"[")
+    assert nested < replacement.len()
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { offset } => {
+            assert offset == nested
+            true
+        },
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects an unterminated TJ array instead of omitting its text" {
+    let pdf = one_page_ascii_pdf()
+    let stream_start = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"BT /F1 12 Tf")
+    assert stream_start < pdf.len()
+    let replacement = b"BT /F1 12 Tf [(A)"
+    assert replacement.len() <= 45u64
+    for i in 0..replacement.len() {
+        pdf[stream_start + i] = replacement[i]
+    }
+    for i in replacement.len()..45u64 {
+        pdf[stream_start + i] = 32u8
+    }
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { offset } => offset == 45u64,
+        e => fail e,
+    }
+    assert rejected
+}
+
 test "decodes escaped newlines in literal text strings" {
     let pdf = one_page_ascii_pdf()
     let stream_start = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"BT /F1 12 Tf")

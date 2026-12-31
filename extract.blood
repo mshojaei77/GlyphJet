@@ -398,19 +398,34 @@ priv fn extract_content_bytes(
     let scanner = TextScanner { pos: 0u64, tokens: 0u64 }
     let in_text = false
     let in_array = false
+    let pending_tj_array = false
     let pending: Option<TextToken> = .None
     let pending_font: Option<TextToken> = .None
     let array_strings: Vec<TextToken> = []
     while true {
         let token = next_text_token(mut scanner, stream)?
-        if token.kind is TextTokenKind.End { break }
+        if token.kind is TextTokenKind.End {
+            if in_array || pending_tj_array {
+                fail .UnsupportedContent { offset: token.start }
+            }
+            break
+        }
+        if pending_tj_array
+            && !(token.kind is TextTokenKind.Word && text_token_is(stream, token, "TJ")) {
+            fail .UnsupportedContent { offset: token.start }
+        }
         if token.kind is TextTokenKind.ArrayStart && in_text {
+            if in_array || pending_tj_array {
+                fail .UnsupportedContent { offset: token.start }
+            }
             in_array = true
             array_strings.clear()
             continue
         }
-        if token.kind is TextTokenKind.ArrayEnd && in_array {
+        if token.kind is TextTokenKind.ArrayEnd && in_text {
+            if !in_array { fail .UnsupportedContent { offset: token.start } }
             in_array = false
+            pending_tj_array = true
             continue
         }
         if token.kind is TextTokenKind.Literal || token.kind is TextTokenKind.Hex {
@@ -430,6 +445,9 @@ priv fn extract_content_bytes(
             if text_token_is(stream, token, "BT") {
                 in_text = true
             } else if text_token_is(stream, token, "ET") {
+                if in_array || pending_tj_array {
+                    fail .UnsupportedContent { offset: token.start }
+                }
                 in_text = false
                 pending = .None
                 in_array = false
@@ -445,6 +463,9 @@ priv fn extract_content_bytes(
                 }
                 pending = .None
             } else if in_text && text_token_is(stream, token, "TJ") {
+                if !pending_tj_array || in_array {
+                    fail .UnsupportedContent { offset: token.start }
+                }
                 for show in array_strings {
                     if active_font is .Some(index) {
                         append_text_token(stream, show, font_cache[index].decoder, mut out)?
@@ -454,6 +475,7 @@ priv fn extract_content_bytes(
                 }
                 array_strings.clear()
                 pending = .None
+                pending_tj_array = false
             } else if in_text && text_token_is(stream, token, "Tf") {
                 if pending_font is .Some(font_name) {
                     if font_name.end - font_name.start > MAX_FONT_NAME_BYTES {
