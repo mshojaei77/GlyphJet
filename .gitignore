@@ -1,0 +1,17 @@
+# Local build and benchmark artifacts
+/build/
+/dist/
+/target/
+/out/
+/.cache/
+/benchmarks/local/
+/tests/local/
+*.profraw
+*.profdata
+*.log
+__pycache__/
+.venv/
+.env
+.env.*
+!.env.example
+.DS_Store

@@ -1,0 +1,46 @@
+# Benchmark protocol
+
+No GlyphJet timing or accuracy results exist yet. All targets are goals, not predictions.
+
+## Workloads
+
+Separate metadata, raw content-order text, logical text, positioned text, layout, tables, Markdown and batch ingestion. Compare only equivalent outputs and supported input features. Native API, binding overhead and CLI startup are separate measurements. Cache hits never count as extraction speed.
+
+Baseline candidates: PyMuPDF/MuPDF, pdf_oxide, pdf-inspector, docling-pdf (or verified current equivalent), pdfblood and other Blood-native extractors. Also consider Poppler, PDFium and Hayro for appropriate workloads; qpdf/pikepdf for structural recovery and ICU/HarfBuzz/FontTools for differential Unicode/font tests. Pin all revisions and record licenses; external tools are development-only.
+
+## Corpus
+
+Use independently generated gold fixtures, held-out public native PDFs, large manuals and diverse real-world layouts. Evaluate Persian/Arabic separately; see [Persian suite](PERSIAN_BENCH.md). Select relevant subsets of veraPDF, Mozilla PDF.js, Stressful PDF Corpus, SafeDocs and structured benchmarks such as OmniDocBench or OpenDataLoader. Verify corpus licenses before downloading or redistributing; record source, digest, page count, characteristics and ground-truth provenance. Do not tune against held-out data. No confidential documents.
+
+## Quality gates
+
+- Exact output on supported, unambiguous synthetic gold fixtures; zero false repair on protected clean fixtures.
+- Report strict CER/WER, numeric exact match, logical order, boundary precision/recall, recovery precision/recall, source coverage, unresolved and unsupported rates.
+- Positioned output: declared geometry tolerances. Tables: cell assignment, topology, spans, text and occurrence conservation.
+- Count crashes, timeouts, missing pages and rejected documents. A failed or incomplete extraction is not a performance win; coverage is part of eligibility.
+- Independently ambiguous fixtures require explicit uncertainty, not invented gold.
+
+## Measurement protocol
+
+Pin engine/compiler versions, build flags, CPU model/features, OS, memory, thread limits, affinity policy, corpus hashes, extraction options and output format. Record cold process, warm process and I/O/cache conditions separately. Fully materialize and validate outputs; avoid dead-code elimination. Use repeated samples, randomized or interleaved order, medians and p95/p99 with sample counts. Publish raw runs and variance; avoid comparing unrelated hardware. Distinguish wall time, CPU time, RSS, allocation counts, pages/s, glyphs/s and input/decoded MB/s. Report speed and quality across corpus categories, not just aggregate winners.
+
+## Optimization experiments
+
+| Experiment | Compare | Measure |
+| --- | --- | --- |
+| CMap lookup | sorted, dense, paged, intervals | ns/code, memory, init |
+| Font cache | lazy/eager, shared/worker-local | repeated decoding, cold time |
+| Glyph storage | compact records, SoA, run storage | allocations, cache misses |
+| Stream decoding | scalar, native accelerated | MB/s, correctness |
+| Interpreter | materialized tokens, fused traversal | cycles/byte, glyphs/s |
+| Geometry | general vs proven simple matrix path | instructions/glyph |
+| BiDi | unconditional vs evidence-gated fast path | accuracy, latency |
+| Recovery | dynamic vs precompiled registry | coverage, false repairs |
+| Scheduling | serial, page, document, adaptive | throughput, RSS |
+| Output | intermediate vs direct serialization | latency, allocations |
+
+Accept changes only after correctness and held-out regression checks. Keep a scalar reference where needed. Record rejected experiments too.
+
+## Reporting
+
+Publish machine-readable results with command lines, commit IDs, hashes, raw times, quality outputs and failures. Compare matched workloads at equal CPU budgets. Do not publish a world's-fastest claim unless the exact scope, competitors and reproducible evidence support it.
