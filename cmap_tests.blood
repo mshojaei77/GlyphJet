@@ -1,0 +1,140 @@
+namespace glyphjet.cmap
+
+test "keeps equal numeric codes with different source lengths distinct" {
+    let map = parse_unicode(b"2 beginbfchar <01> <0041> <0001> <0042> endbfchar")?
+    let one_byte = std.bytes.Bytes.new()
+    let two_bytes = std.bytes.Bytes.new()
+
+    assert map.append_utf8_limited(Code { value: 1u32, length: 1u8 }, mut one_byte, MAX_CMAP_BYTES)? is .Mapped
+    assert map.append_utf8_limited(Code { value: 1u32, length: 2u8 }, mut two_bytes, MAX_CMAP_BYTES)? is .Mapped
+    assert std.bytes.eq(one_byte.view_of(), b"A")
+    assert std.bytes.eq(two_bytes.view_of(), b"B")
+}
+
+test "decodes Persian financial and ZWNJ sequences without normalization" {
+    let map = parse_unicode(b"2 beginbfchar <01> <064506280644063A0020062A0633064706CC06440627062A002006F106F206F0066C06F006F006F00020062A0648064506270646002006270633062A002E> <02> <064506CC200C06340648062F> endbfchar")?
+    let financial = std.bytes.Bytes.new()
+    let zwnj = std.bytes.Bytes.new()
+
+    assert map.append_utf8_limited(Code { value: 1u32, length: 1u8 }, mut financial, MAX_CMAP_BYTES)? is .Mapped
+    assert map.append_utf8_limited(Code { value: 2u32, length: 1u8 }, mut zwnj, MAX_CMAP_BYTES)? is .Mapped
+    assert std.bytes.eq(financial.view_of(), b"\xD9\x85\xD8\xA8\xD9\x84\xD8\xBA\x20\xD8\xAA\xD8\xB3\xD9\x87\xDB\x8C\xD9\x84\xD8\xA7\xD8\xAA\x20\xDB\xB1\xDB\xB2\xDB\xB0\xD9\xAC\xDB\xB0\xDB\xB0\xDB\xB0\x20\xD8\xAA\xD9\x88\xD9\x85\xD8\xA7\xD9\x86\x20\xD8\xA7\xD8\xB3\xD8\xAA\x2E")
+    assert std.bytes.eq(zwnj.view_of(), b"\xD9\x85\xDB\x8C\xE2\x80\x8C\xD8\xB4\xD9\x88\xD8\xAF")
+}
+
+test "marks malformed UTF-16 destination unresolved and continues at next code" {
+    let map = parse_unicode(b"2 beginbfchar <01> <D800> <02> <0041> endbfchar")?
+    let malformed = std.bytes.Bytes.new()
+    let valid = std.bytes.Bytes.new()
+
+    assert map.append_utf8_limited(Code { value: 1u32, length: 1u8 }, mut malformed, MAX_CMAP_BYTES)? is .Malformed
+    assert map.append_utf8_limited(Code { value: 2u32, length: 1u8 }, mut valid, MAX_CMAP_BYTES)? is .Mapped
+    assert std.bytes.eq(valid.view_of(), b"A")
+}
+
+test "retains malformed destination source bytes for diagnostics" {
+    let map = parse_unicode(b"1 beginbfchar <01> <D800> endbfchar")?
+    let evidence = std.bytes.Bytes.new()
+
+    assert map.append_malformed_destination(Code { value: 1u32, length: 1u8 }, mut evidence)
+    assert std.bytes.eq(evidence.view_of(), b"D800")
+}
+
+test "decodes variable-width codes from declared codespaces" {
+    let map = parse_unicode(b"2 begincodespacerange <00> <7F> <8000> <FFFF> endcodespacerange 1 beginbfchar <41> <0041> endbfchar")?
+    let (one_byte, after_one) = map.next_code(b"\x41\x80\x01", 0u64, 2u8)
+    let (two_bytes, after_two) = map.next_code(b"\x41\x80\x01", after_one, 2u8)
+
+    assert one_byte == .Some(Code { value: 0x41u32, length: 1u8 })
+    assert after_one == 1u64
+    assert two_bytes == .Some(Code { value: 0x8001u32, length: 2u8 })
+    assert after_two == 3u64
+}
+
+test "rejects overlapping mixed-width codespaces as ambiguous" {
+    let rejected = try {
+        let _ = parse_unicode(b"2 begincodespacerange <00> <FF> <0000> <FFFF> endcodespacerange")?
+        false
+    } catch {
+        Error.AmbiguousCodespaces => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects ambiguity introduced by inherited codespaces" {
+    let parent = parse_unicode(b"1 begincodespacerange <00> <7F> endcodespacerange")?
+    let rejected = try {
+        let _ = parse_unicode_with_parent(
+            b"1 begincodespacerange <0000> <FFFF> endcodespacerange",
+            parent,
+        )?
+        false
+    } catch {
+        Error.AmbiguousCodespaces => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "retries an invalid continuation byte as the next source code" {
+    let map = parse_unicode(b"1 begincodespacerange <8120> <8130> endcodespacerange")?
+    let data = b"\x81\x10\x81\x21"
+    let (broken, retry_at) = map.next_code(data, 0u64, 2u8)
+    let (space, after_space) = map.next_code(data, retry_at, 2u8)
+    let (valid, after_valid) = map.next_code(data, after_space, 2u8)
+
+    assert broken is .None
+    assert retry_at == 1u64
+    assert space is .None
+    assert after_space == 2u64
+    assert valid == .Some(Code { value: 0x8121u32, length: 2u8 })
+    assert after_valid == 4u64
+}
+
+test "expands sequential and array bfrange destinations" {
+    let map = parse_unicode(b"2 beginbfrange <10> <12> <0041> <20> <22> [<0058> <0059> <005A>] endbfrange")?
+    let sequential = std.bytes.Bytes.new()
+    let array = std.bytes.Bytes.new()
+
+    assert map.append_utf8_limited(Code { value: 0x11u32, length: 1u8 }, mut sequential, MAX_CMAP_BYTES)? is .Mapped
+    assert map.append_utf8_limited(Code { value: 0x21u32, length: 1u8 }, mut array, MAX_CMAP_BYTES)? is .Mapped
+    assert std.bytes.eq(sequential.view_of(), b"B")
+    assert std.bytes.eq(array.view_of(), b"Y")
+}
+
+test "inherits parent mappings and lets child mappings override them" {
+    let parent = parse_unicode(b"2 beginbfchar <01> <0041> <02> <0042> endbfchar")?
+    let child = parse_unicode_with_parent(b"1 beginbfchar <01> <0043> endbfchar", parent)?
+    let overridden = std.bytes.Bytes.new()
+    let inherited = std.bytes.Bytes.new()
+
+    assert child.append_utf8_limited(Code { value: 1u32, length: 1u8 }, mut overridden, MAX_CMAP_BYTES)? is .Mapped
+    assert child.append_utf8_limited(Code { value: 2u32, length: 1u8 }, mut inherited, MAX_CMAP_BYTES)? is .Mapped
+    assert std.bytes.eq(overridden.view_of(), b"C")
+    assert std.bytes.eq(inherited.view_of(), b"B")
+}
+
+test "decodes valid UTF-16BE surrogate pairs to four-byte UTF-8" {
+    let map = parse_unicode(b"1 beginbfchar <01> <D83DDE00> endbfchar")?
+    let out = std.bytes.Bytes.new()
+
+    assert map.append_utf8_limited(Code { value: 1u32, length: 1u8 }, mut out, MAX_CMAP_BYTES)? is .Mapped
+    assert std.bytes.eq(out.view_of(), b"\xF0\x9F\x98\x80")
+}
+
+test "enforces a caller-provided Unicode output limit before appending" {
+    let map = parse_unicode(b"1 beginbfchar <01> <0041> endbfchar")?
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"X")
+    let rejected = try {
+        let _ = map.append_utf8_limited(Code { value: 1u32, length: 1u8 }, mut out, 1u64)?
+        false
+    } catch {
+        Error.LimitExceeded { .. } => true,
+        e => fail e,
+    }
+
+    assert rejected
+    assert std.bytes.eq(out.view_of(), b"X")
+}

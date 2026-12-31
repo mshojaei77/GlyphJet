@@ -1,0 +1,744 @@
+namespace glyphjet.cmap
+
+pub const MAX_CMAP_BYTES: u64 = 4_194_304u64
+pub const MAX_CMAP_ENTRIES: u64 = 262_144u64
+pub const MAX_CMAP_WORK: u64 = 1_048_576u64
+pub const MAX_CMAP_DEST_BYTES: u64 = 256u64
+pub const MAX_CMAP_CODESPACES: u64 = 4_096u64
+
+@derive(Copy, Eq, Show)
+pub struct Code {
+    pub value: u32,
+    pub length: u8,
+}
+
+@derive(Copy, Eq, Show)
+pub enum DecodeStatus {
+    Mapped,
+    Malformed,
+    Missing,
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    LimitExceeded { what: str },
+    AmbiguousCodespaces,
+}
+
+@derive(Copy, Eq, Show)
+priv enum EntryKind {
+    Text,
+    Malformed,
+}
+
+@derive(Copy)
+priv struct UnicodeEntry {
+    code: Code,
+    at: u32,
+    len: u32,
+    order: u32,
+    kind: EntryKind,
+}
+
+@derive(Copy)
+priv struct CodeSpace {
+    length: u8,
+    low: u32,
+    high: u32,
+}
+
+priv fn codespace_is_ambiguous(existing: [CodeSpace], candidate: CodeSpace) -> bool {
+    for space in existing {
+        if space.length == candidate.length { continue }
+        let shorter = if space.length < candidate.length { space } else { candidate }
+        let longer = if space.length < candidate.length { candidate } else { space }
+        let shift = (longer.length - shorter.length).to_u32() * 8u32
+        let low_prefix = longer.low >> shift
+        let high_prefix = longer.high >> shift
+        if shorter.low <= high_prefix && low_prefix <= shorter.high {
+            return true
+        }
+    }
+    false
+}
+
+pub struct UnicodeMap {
+    priv entries: Vec<UnicodeEntry>,
+    priv codespaces: Vec<CodeSpace>,
+    priv utf8: Vec<u8>,
+    priv raw: Vec<u8>,
+    priv next_order: u32,
+    pub malformed_count: u64,
+}
+
+pub fn UnicodeMap.new() -> UnicodeMap {
+    UnicodeMap {
+        entries: [],
+        codespaces: [],
+        utf8: [],
+        raw: [],
+        next_order: 0u32,
+        malformed_count: 0u64,
+    }
+}
+
+pub fn UnicodeMap.storage_bytes(map: UnicodeMap) -> u64 {
+    map.utf8.len() + map.raw.len() + map.entries.len() * 64u64 + map.codespaces.len() * 32u64
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == 0u8 || b == 9u8 || b == 10u8 || b == 12u8 || b == 13u8 || b == 32u8
+}
+
+priv fn is_delimiter(b: u8) -> bool {
+    is_space(b) || b == '[' || b == ']' || b == '<' || b == '>' || b == '/' || b == '%' || b == '(' || b == ')'
+}
+
+@derive(Copy, Eq, Show)
+priv enum TokenKind {
+    End,
+    Hex,
+    Word,
+    Name,
+    ArrayStart,
+    ArrayEnd,
+}
+
+@derive(Copy)
+priv struct Token {
+    kind: TokenKind,
+    start: u64,
+    end: u64,
+    closed: bool,
+}
+
+@derive(Copy)
+priv struct Scanner {
+    pos: u64,
+    work: u64,
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10u8) }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
+    .None
+}
+
+priv fn Scanner.next(mut s: Scanner, data: [u8]) -> Token fails { Error } {
+    s.work += 1u64
+    if s.work > MAX_CMAP_WORK {
+        fail .LimitExceeded { what: "CMap token work" }
+    }
+    while s.pos < data.len() {
+        if is_space(data[s.pos]) {
+            s.pos += 1u64
+        } else if data[s.pos] == '%' {
+            while s.pos < data.len() && data[s.pos] != 10u8 && data[s.pos] != 13u8 {
+                s.pos += 1u64
+            }
+        } else {
+            break
+        }
+    }
+    if s.pos >= data.len() {
+        return Token { kind: .End, start: s.pos, end: s.pos, closed: true }
+    }
+
+    let b = data[s.pos]
+    if b == '[' {
+        s.pos += 1u64
+        return Token { kind: .ArrayStart, start: s.pos - 1u64, end: s.pos, closed: true }
+    }
+    if b == ']' {
+        s.pos += 1u64
+        return Token { kind: .ArrayEnd, start: s.pos - 1u64, end: s.pos, closed: true }
+    }
+    if b == '<' {
+        if s.pos + 1u64 < data.len() && data[s.pos + 1u64] == '<' {
+            let start = s.pos
+            s.pos += 2u64
+            return Token { kind: .Word, start, end: s.pos, closed: true }
+        }
+        s.pos += 1u64
+        let start = s.pos
+        while s.pos < data.len() && data[s.pos] != '>' {
+            s.pos += 1u64
+        }
+        let end = s.pos
+        let closed = s.pos < data.len()
+        if closed { s.pos += 1u64 }
+        return Token { kind: .Hex, start, end, closed }
+    }
+    if b == '>' && s.pos + 1u64 < data.len() && data[s.pos + 1u64] == '>' {
+        let start = s.pos
+        s.pos += 2u64
+        return Token { kind: .Word, start, end: s.pos, closed: true }
+    }
+    if b == '/' {
+        s.pos += 1u64
+        let start = s.pos
+        while s.pos < data.len() && !is_delimiter(data[s.pos]) {
+            s.pos += 1u64
+        }
+        return Token { kind: .Name, start, end: s.pos, closed: true }
+    }
+    let start = s.pos
+    s.pos += 1u64
+    while s.pos < data.len() && !is_delimiter(data[s.pos]) {
+        s.pos += 1u64
+    }
+    Token { kind: .Word, start, end: s.pos, closed: true }
+}
+
+priv fn token_is(data: [u8], token: Token, word: str) -> bool {
+    token.kind is .Word && std.bytes.eq(data[token.start..token.end], word)
+}
+
+priv fn decode_hex(data: [u8], token: Token) -> (Vec<u8>, bool) {
+    let out: Vec<u8> = []
+    let high: Option<u8> = .None
+    let valid = token.closed
+    for i in token.start..token.end {
+        if is_space(data[i]) { continue }
+        let .Some(nibble) = hex_value(data[i]) else {
+            valid = false
+            continue
+        }
+        match high {
+            .None => high = .Some(nibble),
+            .Some(h) => {
+                out.push((h << 4) | nibble)
+                high = .None
+            },
+        }
+    }
+    if high is .Some(h) {
+        out.push(h << 4)
+        valid = false
+    }
+    (out, valid)
+}
+
+priv fn code_value(bytes: [u8]) -> u32 {
+    let value: u32 = 0u32
+    for b in bytes { value = (value << 8) | b.to_u32() }
+    value
+}
+
+priv fn push_utf8(mut out: Vec<u8>, cp: u32) {
+    if cp <= 0x7fu32 {
+        out.push(cp.to_u8())
+    } else if cp <= 0x7ffu32 {
+        out.push((0xc0u32 | (cp >> 6)).to_u8())
+        out.push((0x80u32 | (cp & 0x3fu32)).to_u8())
+    } else if cp <= 0xffffu32 {
+        out.push((0xe0u32 | (cp >> 12)).to_u8())
+        out.push((0x80u32 | ((cp >> 6) & 0x3fu32)).to_u8())
+        out.push((0x80u32 | (cp & 0x3fu32)).to_u8())
+    } else {
+        out.push((0xf0u32 | (cp >> 18)).to_u8())
+        out.push((0x80u32 | ((cp >> 12) & 0x3fu32)).to_u8())
+        out.push((0x80u32 | ((cp >> 6) & 0x3fu32)).to_u8())
+        out.push((0x80u32 | (cp & 0x3fu32)).to_u8())
+    }
+}
+
+priv fn utf16be_to_utf8(data: [u8], mut out: Vec<u8>) -> bool {
+    if data.len() == 0u64 || data.len() % 2u64 != 0u64 { return false }
+    let i: u64 = 0u64
+    while i < data.len() {
+        let unit = (data[i].to_u32() << 8) | data[i + 1u64].to_u32()
+        i += 2u64
+        if unit >= 0xd800u32 && unit <= 0xdbffu32 {
+            if i >= data.len() { return false }
+            let low = (data[i].to_u32() << 8) | data[i + 1u64].to_u32()
+            if low < 0xdc00u32 || low > 0xdfffu32 { return false }
+            i += 2u64
+            push_utf8(mut out, 0x10000u32 + ((unit - 0xd800u32) << 10) + (low - 0xdc00u32))
+        } else if unit >= 0xdc00u32 && unit <= 0xdfffu32 {
+            return false
+        } else {
+            push_utf8(mut out, unit)
+        }
+    }
+    true
+}
+
+priv fn append_bytes(mut dst: Vec<u8>, src: [u8]) {
+    for b in src { dst.push(b) }
+}
+
+priv fn Code.less(a: Code, b: Code) -> bool {
+    if a.length != b.length { a.length < b.length } else { a.value < b.value }
+}
+
+priv fn add_bfchar(
+    mut map: UnicodeMap,
+    source: [u8],
+    source_ok: bool,
+    dest: [u8],
+    raw_dest: [u8],
+    dest_ok: bool,
+) fails { Error } {
+    if !source_ok || source.len() < 1u64 || source.len() > 4u64 {
+        map.malformed_count += 1u64
+        return
+    }
+    if map.entries.len() >= MAX_CMAP_ENTRIES {
+        fail .LimitExceeded { what: "ToUnicode entries" }
+    }
+    if dest.len() > MAX_CMAP_DEST_BYTES || raw_dest.len() > MAX_CMAP_DEST_BYTES {
+        fail .LimitExceeded { what: "ToUnicode destination length" }
+    }
+    let value: u32 = 0u32
+    for b in source { value = (value << 8) | b.to_u32() }
+    let decoded: Vec<u8> = []
+    let kind: EntryKind = if dest_ok && utf16be_to_utf8(dest, mut decoded) {
+        EntryKind.Text
+    } else {
+        EntryKind.Malformed
+    }
+    let at = if kind is EntryKind.Text {
+        let start = map.utf8.len()
+        if decoded.len() > MAX_CMAP_BYTES - start {
+            fail .LimitExceeded { what: "ToUnicode UTF-8 pool" }
+        }
+        append_bytes(mut map.utf8, decoded.view_of())
+        start
+    } else {
+        map.malformed_count += 1u64
+        let start = map.raw.len()
+        if raw_dest.len() > MAX_CMAP_BYTES - start {
+            fail .LimitExceeded { what: "ToUnicode malformed evidence" }
+        }
+        append_bytes(mut map.raw, raw_dest)
+        start
+    }
+    map.entries.push(UnicodeEntry {
+        code: Code { value, length: source.len().to_u8() },
+        at: at.to_u32(),
+        len: if kind is EntryKind.Text { decoded.len() } else { raw_dest.len() }.to_u32(),
+        order: map.next_order,
+        kind,
+    })
+    map.next_order += 1u32
+}
+
+priv fn skip_to_end(mut scanner: Scanner, data: [u8], end_word: str) fails { Error } {
+    loop {
+        let token = scanner.next(data)?
+        if token.kind is .End || token_is(data, token, end_word) { return }
+    }
+}
+
+priv fn parse_codespaces(
+    mut scanner: Scanner,
+    data: [u8],
+    mut map: UnicodeMap,
+) fails { Error } {
+    loop {
+        let low_token = scanner.next(data)?
+        if token_is(data, low_token, "endcodespacerange") { return }
+        if low_token.kind is .End {
+            map.malformed_count += 1u64
+            return
+        }
+        if !(low_token.kind is .Hex) {
+            map.malformed_count += 1u64
+            skip_to_end(mut scanner, data, "endcodespacerange")?
+            return
+        }
+
+        let high_token = scanner.next(data)?
+        if !(high_token.kind is .Hex) {
+            map.malformed_count += 1u64
+            if token_is(data, high_token, "endcodespacerange") { return }
+            skip_to_end(mut scanner, data, "endcodespacerange")?
+            return
+        }
+        let (low_bytes, low_ok) = decode_hex(data, low_token)
+        let (high_bytes, high_ok) = decode_hex(data, high_token)
+        if !low_ok || !high_ok || low_bytes.len() < 1u64 || low_bytes.len() > 4u64
+            || low_bytes.len() != high_bytes.len()
+            || code_value(low_bytes.view_of()) > code_value(high_bytes.view_of()) {
+            map.malformed_count += 1u64
+            continue
+        }
+        if map.codespaces.len() >= MAX_CMAP_CODESPACES {
+            fail .LimitExceeded { what: "CMap codespace ranges" }
+        }
+        let candidate = CodeSpace {
+            length: low_bytes.len().to_u8(),
+            low: code_value(low_bytes.view_of()),
+            high: code_value(high_bytes.view_of()),
+        }
+        if codespace_is_ambiguous(map.codespaces.view_of(), candidate) {
+            fail .AmbiguousCodespaces
+        }
+        map.codespaces.push(candidate)
+    }
+}
+
+priv fn parse_bfchar(mut scanner: Scanner, data: [u8], mut map: UnicodeMap) fails { Error } {
+    loop {
+        let source_token = scanner.next(data)?
+        if token_is(data, source_token, "endbfchar") { return }
+        if source_token.kind is .End {
+            map.malformed_count += 1u64
+            return
+        }
+        if !(source_token.kind is .Hex) {
+            map.malformed_count += 1u64
+            skip_to_end(mut scanner, data, "endbfchar")?
+            return
+        }
+        let dest_token = scanner.next(data)?
+        if !(dest_token.kind is .Hex) {
+            map.malformed_count += 1u64
+            if token_is(data, dest_token, "endbfchar") { return }
+            skip_to_end(mut scanner, data, "endbfchar")?
+            return
+        }
+        let (source, source_ok) = decode_hex(data, source_token)
+        let (dest, dest_ok) = decode_hex(data, dest_token)
+        add_bfchar(
+            mut map,
+            source.view_of(),
+            source_ok,
+            dest.view_of(),
+            data[dest_token.start..dest_token.end],
+            dest_ok,
+        )?
+    }
+}
+
+priv fn encode_code(code: u32, length: u8) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for i in 0..length {
+        let shift = (length - 1u8 - i).to_u32() * 8u32
+        bytes.push((code >> shift).to_u8())
+    }
+    bytes
+}
+
+priv fn increment_be(mut bytes: Vec<u8>) -> bool {
+    let i = bytes.len()
+    while i > 0u64 {
+        i -= 1u64
+        if bytes[i] < 255u8 {
+            bytes[i] += 1u8
+            return true
+        }
+        bytes[i] = 0u8
+    }
+    false
+}
+
+priv fn parse_bfrange(mut scanner: Scanner, data: [u8], mut map: UnicodeMap) fails { Error } {
+    loop {
+        let low_token = scanner.next(data)?
+        if token_is(data, low_token, "endbfrange") { return }
+        if low_token.kind is .End {
+            map.malformed_count += 1u64
+            return
+        }
+        if !(low_token.kind is .Hex) {
+            map.malformed_count += 1u64
+            skip_to_end(mut scanner, data, "endbfrange")?
+            return
+        }
+        let high_token = scanner.next(data)?
+        if !(high_token.kind is .Hex) {
+            map.malformed_count += 1u64
+            if token_is(data, high_token, "endbfrange") { return }
+            skip_to_end(mut scanner, data, "endbfrange")?
+            return
+        }
+        let (low_bytes, low_ok) = decode_hex(data, low_token)
+        let (high_bytes, high_ok) = decode_hex(data, high_token)
+        let low = code_value(low_bytes.view_of())
+        let high = code_value(high_bytes.view_of())
+        if !low_ok || !high_ok || low_bytes.len() < 1u64 || low_bytes.len() > 4u64
+            || low_bytes.len() != high_bytes.len() || low > high {
+            map.malformed_count += 1u64
+            skip_to_end(mut scanner, data, "endbfrange")?
+            return
+        }
+        let count = high.to_u64() - low.to_u64() + 1u64
+        if count > MAX_CMAP_ENTRIES - map.entries.len() {
+            fail .LimitExceeded { what: "ToUnicode range expansion" }
+        }
+        let width = low_bytes.len().to_u8()
+        let destination = scanner.next(data)?
+        if destination.kind is .Hex {
+            let (initial, destination_ok) = decode_hex(data, destination)
+            if initial.len() > MAX_CMAP_DEST_BYTES
+                || destination.end - destination.start > MAX_CMAP_DEST_BYTES {
+                fail .LimitExceeded { what: "ToUnicode destination length" }
+            }
+            let current = initial.view_of().to_vec()
+            let current_ok = destination_ok
+            let code = low.to_u64()
+            while code <= high.to_u64() {
+                let source = encode_code(code.to_u32(), width)
+                add_bfchar(
+                    mut map,
+                    source.view_of(),
+                    true,
+                    current.view_of(),
+                    data[destination.start..destination.end],
+                    current_ok,
+                )?
+                code += 1u64
+                if code <= high.to_u64() && current_ok {
+                    current_ok = increment_be(mut current)
+                }
+            }
+        } else if destination.kind is .ArrayStart {
+            let code = low.to_u64()
+            let item_count: u64 = 0u64
+            let closed = false
+            loop {
+                let item = scanner.next(data)?
+                if item.kind is .ArrayEnd {
+                    closed = true
+                    break
+                }
+                if item.kind is .End || token_is(data, item, "endbfrange") {
+                    map.malformed_count += 1u64
+                    return
+                }
+                if code <= high.to_u64() {
+                    let source = encode_code(code.to_u32(), width)
+                    if item.kind is .Hex {
+                        let (dest, dest_ok) = decode_hex(data, item)
+                        if dest.len() > MAX_CMAP_DEST_BYTES
+                            || item.end - item.start > MAX_CMAP_DEST_BYTES {
+                            fail .LimitExceeded { what: "ToUnicode destination length" }
+                        }
+                        add_bfchar(
+                            mut map,
+                            source.view_of(),
+                            true,
+                            dest.view_of(),
+                            data[item.start..item.end],
+                            dest_ok,
+                        )?
+                    } else {
+                        map.malformed_count += 1u64
+                    }
+                    code += 1u64
+                } else {
+                    map.malformed_count += 1u64
+                }
+                item_count += 1u64
+            }
+            if !closed || item_count != count {
+                map.malformed_count += 1u64
+            }
+        } else {
+            map.malformed_count += 1u64
+            if token_is(data, destination, "endbfrange") { return }
+            skip_to_end(mut scanner, data, "endbfrange")?
+            return
+        }
+    }
+}
+
+priv fn entry_less(a: UnicodeEntry, b: UnicodeEntry) -> bool {
+    if Code.less(a.code, b.code) { return true }
+    if Code.less(b.code, a.code) { return false }
+    a.order < b.order
+}
+
+pub fn UnicodeMap.finish(mut map: UnicodeMap) {
+    map.entries.sort_by { a, b =>
+        if entry_less(a, b) {
+            std.Ordering.Less
+        } else if entry_less(b, a) {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+}
+
+priv fn parse_unicode_local(data: [u8]) -> UnicodeMap fails { Error } {
+    if data.len() > MAX_CMAP_BYTES {
+        fail .LimitExceeded { what: "CMap stream bytes" }
+    }
+    let map = UnicodeMap.new()
+    let scanner = Scanner { pos: 0u64, work: 0u64 }
+    while true {
+        let token = scanner.next(data)?
+        if token.kind is .End { break }
+        if token_is(data, token, "beginbfchar") {
+            parse_bfchar(mut scanner, data, mut map)?
+        } else if token_is(data, token, "begincodespacerange") {
+            parse_codespaces(mut scanner, data, mut map)?
+        } else if token_is(data, token, "beginbfrange") {
+            parse_bfrange(mut scanner, data, mut map)?
+        }
+    }
+    map.finish()
+    map
+}
+
+priv fn copy_entry(mut dst: UnicodeMap, src: UnicodeMap, entry: UnicodeEntry) fails { Error } {
+    let at = if entry.kind is EntryKind.Text {
+        let start = dst.utf8.len()
+        if entry.len.to_u64() > MAX_CMAP_BYTES - start {
+            fail .LimitExceeded { what: "inherited ToUnicode UTF-8 pool" }
+        }
+        append_bytes(
+            mut dst.utf8,
+            src.utf8.view_of()[entry.at.to_u64()..entry.at.to_u64() + entry.len.to_u64()],
+        )
+        start
+    } else {
+        let start = dst.raw.len()
+        if entry.len.to_u64() > MAX_CMAP_BYTES - start {
+            fail .LimitExceeded { what: "inherited ToUnicode malformed evidence" }
+        }
+        append_bytes(
+            mut dst.raw,
+            src.raw.view_of()[entry.at.to_u64()..entry.at.to_u64() + entry.len.to_u64()],
+        )
+        start
+    }
+    dst.entries.push(UnicodeEntry {
+        code: entry.code,
+        at: at.to_u32(),
+        len: entry.len,
+        order: dst.next_order,
+        kind: entry.kind,
+    })
+    dst.next_order += 1u32
+}
+
+pub fn parse_unicode_with_parent(data: [u8], parent: UnicodeMap) -> UnicodeMap fails { Error } {
+    let child = parse_unicode_local(data)?
+    let merged = UnicodeMap.new()
+    for space in parent.codespaces {
+        if merged.codespaces.len() >= MAX_CMAP_CODESPACES {
+            fail .LimitExceeded { what: "inherited CMap codespace ranges" }
+        }
+        merged.codespaces.push(space)
+    }
+    for space in child.codespaces {
+        if merged.codespaces.len() >= MAX_CMAP_CODESPACES {
+            fail .LimitExceeded { what: "inherited CMap codespace ranges" }
+        }
+        if codespace_is_ambiguous(merged.codespaces.view_of(), space) {
+            fail .AmbiguousCodespaces
+        }
+        merged.codespaces.push(space)
+    }
+    for entry in parent.entries { copy_entry(mut merged, parent, entry)? }
+    for entry in child.entries { copy_entry(mut merged, child, entry)? }
+    merged.malformed_count = parent.malformed_count + child.malformed_count
+    merged.finish()
+    merged
+}
+
+pub fn parse_unicode(data: [u8]) -> UnicodeMap fails { Error } {
+    parse_unicode_with_parent(data, UnicodeMap.new())?
+}
+
+priv fn exact_entry(map: UnicodeMap, code: Code) -> Option<UnicodeEntry> {
+    let low: u64 = 0u64
+    let high = map.entries.len()
+    while low < high {
+        let mid = (low + high) / 2u64
+        if Code.less(map.entries[mid].code, code) {
+            low = mid + 1u64
+        } else {
+            high = mid
+        }
+    }
+    let found: Option<UnicodeEntry> = .None
+    let i = low
+    while i < map.entries.len() && map.entries[i].code == code {
+        found = .Some(map.entries[i])
+        i += 1u64
+    }
+    found
+}
+
+pub fn UnicodeMap.append_utf8_limited(
+    map: UnicodeMap,
+    code: Code,
+    mut out: std.bytes.Bytes,
+    max_out: u64,
+) -> DecodeStatus fails { Error } {
+    let .Some(entry) = exact_entry(map, code) else { return .Missing }
+    if entry.kind is EntryKind.Malformed { return .Malformed }
+    if out.len() > max_out || entry.len.to_u64() > max_out - out.len() {
+        fail .LimitExceeded { what: "decoded Unicode output" }
+    }
+    let start = entry.at.to_u64()
+    out.push_bytes(map.utf8.view_of()[start..start + entry.len.to_u64()])
+    .Mapped
+}
+
+pub fn UnicodeMap.append_malformed_destination(
+    map: UnicodeMap,
+    code: Code,
+    mut out: std.bytes.Bytes,
+) -> bool {
+    let .Some(entry) = exact_entry(map, code) else { return false }
+    if !(entry.kind is EntryKind.Malformed) { return false }
+    let start = entry.at.to_u64()
+    out.push_bytes(map.raw.view_of()[start..start + entry.len.to_u64()])
+    true
+}
+
+pub fn UnicodeMap.next_code(
+    map: UnicodeMap,
+    data: [u8],
+    at: u64,
+    fallback_width: u8,
+) -> (Option<Code>, u64) {
+    if at >= data.len() { return (.None, data.len()) }
+    if map.codespaces.len() == 0u64 {
+        let width = if fallback_width >= 1u8 && fallback_width <= 4u8 {
+            fallback_width
+        } else {
+            1u8
+        }
+        let end = at + width.to_u64()
+        if end > data.len() { return (.None, data.len()) }
+        let value: u32 = 0u32
+        for i in at..end { value = (value << 8) | data[i].to_u32() }
+        return (.Some(Code { value, length: width }), end)
+    }
+
+    let value: u32 = 0u32
+    let length: u8 = 0u8
+    let i = at
+    while i < data.len() && length < 4u8 {
+        value = (value << 8) | data[i].to_u32()
+        length += 1u8
+        i += 1u64
+        let exact = false
+        let prefix = false
+        for space in map.codespaces {
+            if space.length == length && value >= space.low && value <= space.high {
+                exact = true
+            } else if space.length > length {
+                let shift = (space.length - length).to_u32() * 8u32
+                let low_prefix = space.low >> shift
+                let high_prefix = space.high >> shift
+                if value >= low_prefix && value <= high_prefix { prefix = true }
+            }
+        }
+        if exact {
+            return (.Some(Code { value, length }), i)
+        }
+        if !prefix {
+            return (.None, if length == 1u8 { i } else { i - 1u64 })
+        }
+    }
+    (.None, i)
+}

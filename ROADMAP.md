@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: foundation in progress. The initial ASCII-only native slice is implemented; broader Unicode mapping, font recovery, structural and performance milestones remain incomplete unless marked below with evidence. Versions are sequencing labels, not delivery dates. Correctness, resource bounds and profiling start at milestone 0.
+Status: foundation in progress. The initial ASCII CLI slice remains supported, and a bounded `bfchar`/`bfrange` ToUnicode path now reaches a synthetic Type0/CID PDF through page-scoped font resources. This does not establish general composite-font support: Encoding CMaps, CID/GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction remain incomplete. No performance claims have been measured.
 
 ## 0 — Foundation
 

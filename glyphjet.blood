@@ -1,27 +1,14 @@
 namespace glyphjet
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Error {
     NonAsciiText { offset: u64 },
-}
-
-/// Extract ASCII text from one PDF while rejecting raw non-ASCII font bytes.
-///
-/// This deliberately exposes only the subset supported by Blood's current PDF
-/// text extractor. It does not decode ToUnicode maps or composite fonts.
-pub fn extract_ascii_text(data: [u8]) -> std.bytes.Bytes fails { pdf.Error, Error } {
-    let doc = pdf.parse_doc(data)?
-    let pages = pdf.collect_pages(data, mut doc)?
-    let text = std.bytes.Bytes.new()
-    pdf.extract_all_text(data, mut doc, pages.view_of(), mut text)?
-
-    let raw = text.view_of()
-    for offset in 0..raw.len() {
-        if raw[offset] >= 0x80u8 {
-            fail .NonAsciiText { offset }
-        }
-    }
-    text
+    MalformedString { offset: u64 },
+    UnmappedCode { offset: u64 },
+    MalformedMapping { offset: u64, destination: Vec<u8> },
+    UnsupportedFont { offset: u64 },
+    UnsupportedContent { offset: u64 },
+    ContentWorkLimit,
 }
 
 /// Minimal CLI: read one PDF path and write supported text bytes to stdout.
@@ -38,7 +25,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
             return 1
         },
     }
-    let text = try { extract_ascii_text(input.view_of())? } catch {
+    let text = try { extract_text(input.view_of())? } catch {
         _ => {
             std.sys.Stdio.write_err_bytes("glyphjet: invalid PDF or unsupported text encoding\n")?
             return 1

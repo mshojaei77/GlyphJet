@@ -35,6 +35,6 @@ The CLI accepts exactly one PDF path. It writes extracted bytes to stdout and re
 
 ## Current support boundary
 
-The implemented path uses Blood's bounded PDF container parser, page traversal, and raw text extractor. The CLI bounds file reads to the parser's 512 MiB input limit. Extraction is intentionally limited to simple 7-bit text from single-byte fonts and emits content-stream-order output. Extracted bytes above `0x7F` are rejected rather than being presented as valid Unicode.
+The implemented path uses Blood's bounded PDF container parser, page traversal and stream decoding, plus GlyphJet's native content reader. The CLI bounds file reads to the parser's 512 MiB input limit. It supports simple 7-bit text from single-byte fonts and a narrow Type0/CID path when a direct `/ToUnicode` CMap supplies the source-code mapping. Output remains content-stream order; simple-font bytes above `0x7F` are rejected rather than guessed as Unicode.
 
-ToUnicode and Encoding CMaps, Type0/CID and embedded-font decoding, Form XObjects, positioned output, and logical reading-order reconstruction are not implemented. The successful fixture is a synthetic one-page Helvetica PDF; it is not evidence of broader compatibility or performance.
+The end-to-end Type0 regression uses a synthetic PDF and a one-entry CMap; it is not an independently licensed-font fixture or evidence of broad compatibility. Encoding CMaps, CID/GID mapping, widths, embedded-font recovery, Forms, full text-state geometry, positioned output, source occurrence accounting and logical reading-order reconstruction are not implemented. Malformed or unmapped Type0 text fails explicitly. No performance measurement has been made.

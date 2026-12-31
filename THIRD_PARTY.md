@@ -1,14 +1,20 @@
 # Third-party provenance
 
-**No upstream code or data is vendored or ported.** The direct runtime package below is fetched by Blood rather than copied into this repository. Research references are listed in [docs/UPSTREAM.md](docs/UPSTREAM.md). Linking a repository is not importing or clearing its implementation.
+**No third-party source files or mapping data tables are vendored.** The Blood PDF runtime package is fetched by Blood rather than copied into this repository. The local CMap module is a bounded implementation informed by the reviewed pdfblood parser; its code is independently written and does not include predefined-map data. Research references are listed in [docs/UPSTREAM.md](docs/UPSTREAM.md).
 
 ## Direct runtime dependency
 
 | Package | Pinned source | License observed at pinned revision | Use |
 |---|---|---|---|
-| Blood `pdf` 0.1.0 | `anomalyco/blood`, `pkg/pdf`, commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`; lock digest is recorded in `package.lock` | MIT, Copyright (c) 2026 Anomaly; root `LICENSE` | PDF container parsing, page traversal, bounded ASCII single-byte text extraction |
+| Blood `pdf` 0.1.0 | `anomalyco/blood`, `pkg/pdf`, commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`; lock digest is recorded in `package.lock` | MIT, Copyright (c) 2026 Anomaly; root `LICENSE` | PDF container parsing, page traversal, object/resource resolution and bounded stream decoding |
 
-This dependency is not GlyphJet's final text path: the current slice rejects non-ASCII output, and Blood's package documents missing ToUnicode/CMap, Type0/CID, and embedded-font decoding. Recheck notices and licensing before vendoring or redistributing third-party source.
+This dependency is not GlyphJet's final text path. Its public text extractor rejects Type0 and `/ToUnicode` fonts; GlyphJet uses the container, page, object and stream primitives and runs its own content reader and CMap mapping.
+
+## CMap adaptation clearance
+
+| Component | Upstream / revision | Reviewed symbols | License / notice | Destination / changes | Status |
+|---|---|---|---|---|---|
+| CMap tokenization and ToUnicode parsing | `ohernandezdev/pdfblood`, commit `1edd85b166f72c02431a42bf2d171f9187264849` | `src/cmap.blood`: `Scanner`, `UnicodeMap.parse`, `utf16be_text` | MIT, Copyright (c) 2026 Omar Hernandez; retained in [`notices/PDFBLOOD-LICENSE.txt`](notices/PDFBLOOD-LICENSE.txt) | `cmap.blood`; implement bounded `bfchar`/`bfrange`, code spaces, UTF-16BE validation and parent-map composition; no upstream code or predefined-map data copied | Source reviewed; local unit-tested parser is integrated with the synthetic Type0 `/ToUnicode` path; Encoding/CID/GID integration pending |
 
 Original GlyphJet material is MIT-licensed. Imported code, translations, generated assets, test fixtures, fonts and Unicode data must retain applicable notices and licenses. Root licenses do not establish clearance for every file.
 

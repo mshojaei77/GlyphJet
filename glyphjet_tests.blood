@@ -4,10 +4,96 @@ priv fn one_page_ascii_pdf() -> Vec<u8> {
     b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 45 >>\nstream\nBT /F1 12 Tf 72 720 Td (Hello GlyphJet) Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000336 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n406\n%%EOF\n".to_vec()
 }
 
+priv fn one_page_type0_tounicode_pdf() -> Vec<u8> {
+    b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 25 >>\nstream\nBT /F1 12 Tf <0001> Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>\nendobj\n6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>\nendobj\n7 0 obj\n<< /Length 91 >>\nstream\n1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <0645> endbfchar\nendstream\nendobj\nxref\n0 8\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000316 00000 n \n0000000445 00000 n \n0000000600 00000 n \ntrailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n741\n%%EOF\n".to_vec()
+}
+
 test "extracts ASCII text from a one-page PDF" {
     let pdf = one_page_ascii_pdf()
-    let text = extract_ascii_text(pdf)?
+    let text = extract_text(pdf)?
     assert std.bytes.eq(text.view_of(), b"Hello GlyphJet\n\x0c")
+}
+
+test "decodes Type0 text through its ToUnicode CMap" {
+    let pdf = one_page_type0_tounicode_pdf()
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"\xD9\x85\n\x0c")
+}
+
+test "reports an unmapped Type0 code instead of emitting raw bytes" {
+    let pdf = one_page_type0_tounicode_pdf()
+    let source = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"<0001> Tj")
+    assert source < pdf.len()
+    pdf[source + 4u64] = '2'
+
+    let offset: Option<u64> = try {
+        let _ = extract_text(pdf.view_of())?
+        .None
+    } catch {
+        Error.UnmappedCode { offset } => .Some(offset),
+        e => fail e,
+    }
+    assert offset == .Some(14u64)
+}
+
+test "reports malformed Type0 Unicode instead of silently dropping it" {
+    let pdf = one_page_type0_tounicode_pdf()
+    let destination = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"<0645>")
+    assert destination < pdf.len()
+    pdf[destination + 1u64] = 'D'
+    pdf[destination + 2u64] = '8'
+    pdf[destination + 3u64] = '0'
+    pdf[destination + 4u64] = '0'
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.MalformedMapping { offset, destination } => {
+            assert offset == 14u64
+            assert std.bytes.eq(destination.view_of(), b"D800")
+            true
+        },
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects Type0 text when its required Unicode map is absent" {
+    let pdf = one_page_type0_tounicode_pdf()
+    let property = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"/ToUnicode 7 0 R")
+    assert property < pdf.len()
+    for i in property..property + 16u64 {
+        pdf[i] = 32u8
+    }
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedFont { .. } => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects selected fonts when the page has no font resources" {
+    let pdf = one_page_type0_tounicode_pdf()
+    let resource = b"/Resources << /Font << /F1 5 0 R >> >>"
+    let property = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), resource)
+    assert property < pdf.len()
+    for i in 0..resource.len() {
+        pdf[property + i] = 32u8
+    }
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { .. } => true,
+        e => fail e,
+    }
+    assert rejected
 }
 
 test "rejects raw non-ASCII font bytes instead of returning them as text" {
@@ -17,7 +103,7 @@ test "rejects raw non-ASCII font bytes instead of returning them as text" {
     pdf[text_at + 6] = 0x80u8
 
     let rejected = try {
-        let _ = extract_ascii_text(pdf.view_of())?
+        let _ = extract_text(pdf.view_of())?
         false
     } catch {
         Error.NonAsciiText { offset } => offset == 6u64,
@@ -27,4 +113,60 @@ test "rejects raw non-ASCII font bytes instead of returning them as text" {
         },
     }
     assert rejected
+}
+
+test "reports the exact non-ASCII byte offset inside a shown string" {
+    let pdf = one_page_ascii_pdf()
+    let stream_start = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"BT /F1 12 Tf")
+    assert stream_start < pdf.len()
+    let replacement = b"BT /F1 12 Tf <414280> Tj ET"
+    for i in 0..replacement.len() {
+        pdf[stream_start + i] = replacement[i]
+    }
+    for i in replacement.len()..45u64 {
+        pdf[stream_start + i] = 32u8
+    }
+
+    let offset: Option<u64> = try {
+        let _ = extract_text(pdf.view_of())?
+        .None
+    } catch {
+        Error.NonAsciiText { offset } => .Some(offset),
+        e => fail e,
+    }
+    assert offset == .Some(2u64)
+}
+
+test "extracts strings from TJ arrays without inventing spaces" {
+    let pdf = one_page_ascii_pdf()
+    let stream_start = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"BT /F1 12 Tf")
+    assert stream_start < pdf.len()
+    let replacement = b"BT /F1 12 Tf [(Hello) 0 ( GlyphJet)] TJ ET"
+    assert replacement.len() <= 45u64
+    for i in 0..replacement.len() {
+        pdf[stream_start + i] = replacement[i]
+    }
+    for i in replacement.len()..45u64 {
+        pdf[stream_start + i] = 32u8
+    }
+
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"Hello GlyphJet\n\x0c")
+}
+
+test "decodes escaped newlines in literal text strings" {
+    let pdf = one_page_ascii_pdf()
+    let stream_start = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"BT /F1 12 Tf")
+    assert stream_start < pdf.len()
+    let replacement = b"BT /F1 12 Tf (Hi\\nThere) Tj ET"
+    assert replacement.len() <= 45u64
+    for i in 0..replacement.len() {
+        pdf[stream_start + i] = replacement[i]
+    }
+    for i in replacement.len()..45u64 {
+        pdf[stream_start + i] = 32u8
+    }
+
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"Hi\nThere\n\x0c")
 }
