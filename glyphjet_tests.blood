@@ -249,3 +249,20 @@ test "decodes escaped newlines in literal text strings" {
     let text = extract_text(pdf.view_of())?
     assert std.bytes.eq(text.view_of(), b"Hi\nThere\n\x0c")
 }
+
+test "classifies unsupported font mappings without exposing document bytes" {
+    let message = format_extraction_error(Error.UnsupportedFont { offset: 27u64 })
+    assert message == "unsupported or unresolved font mapping at stream byte 27"
+}
+
+test "classifies unsupported CMap inheritance explicitly" {
+    let message = format_cmap_error(cmap.Error.UnsupportedCMap)
+    assert message == "unsupported CMap inheritance or predefined mapping"
+}
+
+test "does not include malformed font mapping bytes in diagnostics" {
+    let message = format_extraction_error(
+        Error.MalformedMapping { offset: 19u64, destination: b"0041".to_vec() },
+    )
+    assert message == "malformed ToUnicode destination at stream byte 19"
+}

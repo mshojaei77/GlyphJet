@@ -11,6 +11,28 @@ pub enum Error {
     ContentWorkLimit,
 }
 
+pub fn format_extraction_error(error: Error) -> str {
+    match error {
+        .NonAsciiText { offset } => "unsupported non-ASCII simple-font byte at stream byte $offset",
+        .MalformedString { offset } => "malformed text string at stream byte $offset",
+        .UnmappedCode { offset } => "source code has no Unicode/CID mapping at stream byte $offset",
+        .MalformedMapping { offset, .. } => "malformed ToUnicode destination at stream byte $offset",
+        .UnsupportedFont { offset } => "unsupported or unresolved font mapping at stream byte $offset",
+        .UnsupportedContent { offset } => "unsupported or malformed content operator at stream byte $offset",
+        .ContentWorkLimit => "content processing work limit exceeded",
+    }
+}
+
+pub fn format_cmap_error(error: cmap.Error) -> str {
+    match error {
+        .LimitExceeded { what } => "CMap safety limit exceeded: $what",
+        .AmbiguousCodespaces => "ambiguous CMap codespaces",
+        .MissingCodespaces => "Encoding CMap has no codespaces",
+        .UnsupportedCMap => "unsupported CMap inheritance or predefined mapping",
+        .InvalidCidMapping => "invalid Encoding CMap CID mapping",
+    }
+}
+
 /// Minimal CLI: read one PDF path and write supported text bytes to stdout.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let args = std.os.args()
@@ -26,8 +48,74 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         },
     }
     let text = try { extract_text(input.view_of())? } catch {
+        Error.NonAsciiText { offset } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.NonAsciiText { offset })}")
+            return 1
+        },
+        Error.MalformedString { offset } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.MalformedString { offset })}")
+            return 1
+        },
+        Error.UnmappedCode { offset } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.UnmappedCode { offset })}")
+            return 1
+        },
+        Error.MalformedMapping { offset, destination } => {
+            std.sys.Stdio.eprintln(
+                "glyphjet: ${format_extraction_error(Error.MalformedMapping { offset, destination })}",
+            )
+            return 1
+        },
+        Error.UnsupportedFont { offset } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.UnsupportedFont { offset })}")
+            return 1
+        },
+        Error.UnsupportedContent { offset } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.UnsupportedContent { offset })}")
+            return 1
+        },
+        Error.ContentWorkLimit => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.ContentWorkLimit)}")
+            return 1
+        },
+        cmap.Error.LimitExceeded { what } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_cmap_error(cmap.Error.LimitExceeded { what })}")
+            return 1
+        },
+        cmap.Error.AmbiguousCodespaces => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_cmap_error(cmap.Error.AmbiguousCodespaces)}")
+            return 1
+        },
+        cmap.Error.MissingCodespaces => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_cmap_error(cmap.Error.MissingCodespaces)}")
+            return 1
+        },
+        cmap.Error.UnsupportedCMap => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_cmap_error(cmap.Error.UnsupportedCMap)}")
+            return 1
+        },
+        cmap.Error.InvalidCidMapping => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_cmap_error(cmap.Error.InvalidCidMapping)}")
+            return 1
+        },
+        pdf.Error.Unsupported { what } => {
+            std.sys.Stdio.eprintln("glyphjet: unsupported PDF feature: $what")
+            return 1
+        },
+        pdf.Error.LimitExceeded { what } => {
+            std.sys.Stdio.eprintln("glyphjet: PDF safety limit exceeded: $what")
+            return 1
+        },
+        pdf.Error.BadDecompress { .. } => {
+            std.sys.Stdio.eprintln("glyphjet: PDF stream decompression failed")
+            return 1
+        },
+        pdf.Error.CycleDetected { .. } => {
+            std.sys.Stdio.eprintln("glyphjet: cyclic PDF object reference")
+            return 1
+        },
         _ => {
-            std.sys.Stdio.write_err_bytes("glyphjet: invalid PDF or unsupported text encoding\n")?
+            std.sys.Stdio.write_err_bytes("glyphjet: PDF container parsing failed\n")?
             return 1
         },
     }
