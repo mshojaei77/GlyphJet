@@ -1,6 +1,6 @@
 # Benchmark protocol
 
-The native smoke driver has produced a synthetic timing, but no real-corpus performance results or competitive leaderboard exist yet. All targets are goals, not predictions.
+The native smoke driver has produced synthetic timings, but no independent real-corpus gold or competitive leaderboard exists yet. All targets are goals, not predictions.
 
 ## Workloads
 
@@ -28,15 +28,45 @@ Pin engine/compiler versions, build flags, CPU model/features, OS, memory, threa
 
 `benchmarks/native.blood` runs repeated in-memory `extract_text` calls on one PDF. It reads the PDF and optional gold file before timing, performs one untimed exact-output check when gold is supplied, then reports Blood `std.perf` timing and allocation statistics as JSON. The timed region excludes process startup and file I/O; it includes PDF parsing, extraction and output construction. The per-iteration guard checks output length and edge bytes, while the full output checksum is computed outside the timed region.
 
-The deterministic generator creates a synthetic Type0/Identity-H PDF with a direct one-entry `/ToUnicode` map and an independent `.gold` sidecar:
+The deterministic generator creates a synthetic Type0/Identity-H PDF with a direct one-entry `/ToUnicode` map and an independent `.gold` sidecar. `--text-ops` splits the fixed number of mapped codes across multiple `Tj` operators, preserving the expected UTF-8 output:
 
 ```powershell
 python .\benchmarks\generate_type0.py .\build\type0-1000.pdf --glyphs 1000
+python .\benchmarks\generate_type0.py .\build\type0-many-shows.pdf --glyphs 1000 --text-ops 1000
 blood build glyphjet.bench.main -o .\build\glyphjet-bench.exe --release
 .\build\glyphjet-bench.exe .\build\type0-1000.pdf .\build\type0-1000.pdf.gold
 ```
 
 This is a reproducible smoke workload, not a licensed-font fixture, real-world corpus, CLI-startup benchmark or competitor comparison. Do not use it to claim general extraction throughput.
+
+### Deterministic supported-workload suite
+
+Run the fixture generator and its standard-library tests with:
+
+```powershell
+python -m unittest discover -s benchmarks -p "test_*.py"
+python .\benchmarks\generate_workloads.py .\build\hyperspeed-workloads
+```
+
+The suite writes expected-output sidecars for tiny simple-font text, sparse and dense Type0 CMaps, one font used repeatedly, multiple font resources, compressed and uncompressed content, 128 repeated Form invocations, and 128 pages sharing one indirect resource dictionary. The bounded-rejection fixture exceeds the Form invocation limit by one; it has no output gold and is validated against the expected `ContentWorkLimit` CLI diagnostic rather than timed as successful extraction. These generated cases cover specific supported code paths, not real-world document diversity.
+
+### Coarse stage profiling and decoded-text scratch
+
+The benchmark accepts an opt-in `--profile` argument after the PDF and optional gold path. It runs 25 additional profiled extractions after the ordinary timed benchmark and verifies each profiled output against the ordinary output. The ordinary benchmark path remains the same extraction API. Timings are coarse: `content_interpretation_ns` includes nested Form work, and `text_operand_ns` is a subset of it; do not add these inclusive stages together.
+
+On the 1,000-code, one-show Type0 fixture, the median of 25 profile samples was 17.1 μs total, 14.8 μs in content interpretation, and 13.0 μs in text operand decoding/output. This identifies the text-show path as the first synthetic hotspot, not a general PDF conclusion. A separate 10-pair interleaved comparison of ordinary extraction against the pre-instrumentation build had a median baseline/candidate ratio of 1.0008, with the same 41 allocations and 24,064 heap bytes per extraction. The small difference is within run-to-run noise; instrumentation was not accepted as a performance improvement.
+
+The first isolated optimization reuses one document-local decode buffer instead of constructing a new `Bytes` buffer for every `Tj`/`TJ` string. Five interleaved release-process pairs per generated workload all matched the independent 2,002-byte gold. With 1,000 mapped codes split across 1, 10, 100, and 1,000 text-show operators, median allocations changed from 41 to 41, 65 to 38, 135 to 36, and 1,035 to 36, respectively. At 1,000 one-code shows, median latency changed from 51.896 μs to 41.707 μs (baseline/candidate ratio 1.230); heap allocation changed from 97,903 B to 25,975 B. The one-show case had identical allocation and heap counts; its five-pair latency sample is not used to claim a speedup. These results support this specific repeated-operand optimization only; they do not establish representative throughput or leadership.
+
+The five ignored local PDFs were checked against their saved byte-for-byte output baselines after both accepted optimizations, with five of five exact matches. Those prior CLI outputs are regression references, not independent gold. Their paths, contents, and per-document measurements remain local and are not published.
+
+### Cross-page font-decoder reuse
+
+At page boundaries, the extractor keeps cache entries for a matching page resource scope and drops unrelated prior-page and Form scopes. Repeated indirect resource references are compared by object number and generation; distinct resource dictionaries remain isolated, and the existing entry/byte limits still apply.
+
+For the generated 128-page fixture with one shared indirect resource dictionary and one Type0 font, the scratch-buffer build before this change was compared with the cache-reuse build in 20 interleaved release-process pairs. Every process matched the independent 512-byte gold. The median of the 20 process-level median latencies was 144.061 μs for the baseline and 93.433 μs for the candidate. Separately, the median of the 20 paired baseline/candidate latency ratios was 1.516; this is not the ratio of the two reported latency medians. Median allocations changed from 1,961 to 183 and allocated heap from 328,032 B to 231,512 B. In 25 profiled samples per build, font loads changed from 128 to 1, with median font-load time from 47.0 μs to 0.7 μs.
+
+The other eight successful generated workloads were compared in five interleaved pairs each, also with an exact gold check in every process. Their paired median latency ratios ranged from 0.995 to 1.011, and allocation and heap counts were unchanged. This is evidence for the shared-resource multi-page case only; the small differences elsewhere are not treated as speedups or regressions. The bounded-rejection fixture was verified separately and has no timing claim.
 
 ### Recorded smoke run
 

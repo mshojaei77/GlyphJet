@@ -2,10 +2,34 @@ namespace glyphjet.bench
 
 @derive(std.Json)
 priv struct NativeRun {
+    input_read_ns: u64,
     input_bytes: u64,
     output_bytes: u64,
     output_checksum: u64,
     report: std.perf.BenchReport,
+    profile_samples: Vec<StageRun>,
+}
+
+@derive(std.Json)
+priv struct StageRun {
+    total_ns: u64,
+    parse_doc_ns: u64,
+    page_collection_ns: u64,
+    page_object_resolution_ns: u64,
+    font_load_ns: u64,
+    stream_object_resolution_ns: u64,
+    stream_decompression_ns: u64,
+    content_interpretation_ns: u64,
+    xobject_resolution_ns: u64,
+    text_operand_ns: u64,
+    page_count: u64,
+    content_stream_count: u64,
+    decoded_content_bytes: u64,
+    font_loads: u64,
+    form_invocations: u64,
+    content_tokens: u64,
+    text_strings: u64,
+    output_bytes: u64,
 }
 
 priv fn output_checksum(bytes: [u8]) -> u64 {
@@ -29,11 +53,31 @@ priv fn output_signature(bytes: [u8]) -> u64 {
 /// File I/O and process startup are outside the timed region.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let args = std.os.args()
-    if args.len() < 1u64 || args.len() > 2u64 {
-        std.sys.Stdio.write_err_bytes("usage: glyphjet-bench <document.pdf> [expected-output.bin]\n")?
+    if args.len() < 1u64 || args.len() > 3u64 {
+        std.sys.Stdio.write_err_bytes(
+            "usage: glyphjet-bench <document.pdf> [expected-output.bin] [--profile]\n",
+        )?
         return 2u8
     }
 
+    let expected_path: Option<str> = .None
+    let profile_enabled = false
+    for arg_index in 1u64..args.len() {
+        if args[arg_index] == "--profile" {
+            if profile_enabled {
+                std.sys.Stdio.write_err_bytes("glyphjet-bench: duplicate --profile flag\n")?
+                return 2u8
+            }
+            profile_enabled = true
+        } else if expected_path is .None {
+            expected_path = .Some(args[arg_index].clone())
+        } else {
+            std.sys.Stdio.write_err_bytes("glyphjet-bench: unexpected argument\n")?
+            return 2u8
+        }
+    }
+
+    let read_start = std.perf.now_ns()
     let input = try {
         std.sys.Fs.read_regular_bounded(args[0], pdf.MAX_FILE_SIZE)?
     } catch {
@@ -42,6 +86,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
             return 1u8
         },
     }
+    let input_read_ns = std.perf.now_ns() - read_start
 
     let expected = try {
         glyphjet.extract_text(input.view_of())?
@@ -51,9 +96,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
             return 1u8
         },
     }
-    if args.len() == 2u64 {
+    if expected_path is .Some(path) {
         let gold = try {
-            std.sys.Fs.read_regular_bounded(args[1], pdf.MAX_FILE_SIZE)?
+            std.sys.Fs.read_regular_bounded(path, pdf.MAX_FILE_SIZE)?
         } catch {
             std.sys.IoError { .. } => {
                 std.sys.Stdio.write_err_bytes("glyphjet-bench: could not read expected output\n")?
@@ -93,11 +138,50 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     }
 
     let report = bencher.finish()
+    let profile_samples: Vec<StageRun> = []
+    if profile_enabled {
+        for _ in 0..25u64 {
+            let (profiled, profile) = try {
+                glyphjet.extract_text_profiled(input.view_of())?
+            } catch {
+                _ => {
+                    std.sys.Stdio.write_err_bytes("glyphjet-bench: profiled extraction failed\n")?
+                    return 1u8
+                },
+            }
+            if !std.bytes.eq(profiled.view_of(), expected.view_of()) {
+                std.sys.Stdio.write_err_bytes("glyphjet-bench: profiled output differs\n")?
+                return 1u8
+            }
+            profile_samples.push(StageRun {
+                total_ns: profile.total_ns,
+                parse_doc_ns: profile.parse_doc_ns,
+                page_collection_ns: profile.page_collection_ns,
+                page_object_resolution_ns: profile.page_object_resolution_ns,
+                font_load_ns: profile.font_load_ns,
+                stream_object_resolution_ns: profile.stream_object_resolution_ns,
+                stream_decompression_ns: profile.stream_decompression_ns,
+                content_interpretation_ns: profile.content_interpretation_ns,
+                xobject_resolution_ns: profile.xobject_resolution_ns,
+                text_operand_ns: profile.text_operand_ns,
+                page_count: profile.page_count,
+                content_stream_count: profile.content_stream_count,
+                decoded_content_bytes: profile.decoded_content_bytes,
+                font_loads: profile.font_loads,
+                form_invocations: profile.form_invocations,
+                content_tokens: profile.content_tokens,
+                text_strings: profile.text_strings,
+                output_bytes: profile.output_bytes,
+            })
+        }
+    }
     let result = NativeRun {
+        input_read_ns,
         input_bytes: input.len(),
         output_bytes: expected_len,
         output_checksum: checksum,
         report,
+        profile_samples,
     }
     std.sys.Stdio.write_out(std.json.encode<NativeRun>(result))?
     std.sys.Stdio.write_out(b"\n")?

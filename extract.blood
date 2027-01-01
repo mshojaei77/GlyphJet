@@ -7,6 +7,25 @@ const MAX_EXTRACTED_TEXT: u64 = 268_435_456u64
 const MAX_FONT_CACHE_ENTRIES: u64 = 256u64
 const MAX_FONT_CACHE_BYTES: u64 = 67_108_864u64
 const MAX_FONT_NAME_BYTES: u64 = 4_096u64
+const PROFILE_TOTAL_NS: u64 = 0u64
+const PROFILE_PARSE_DOC_NS: u64 = 1u64
+const PROFILE_PAGE_COLLECTION_NS: u64 = 2u64
+const PROFILE_PAGE_OBJECT_RESOLUTION_NS: u64 = 3u64
+const PROFILE_FONT_LOAD_NS: u64 = 4u64
+const PROFILE_STREAM_OBJECT_RESOLUTION_NS: u64 = 5u64
+const PROFILE_STREAM_DECOMPRESSION_NS: u64 = 6u64
+const PROFILE_CONTENT_INTERPRETATION_NS: u64 = 7u64
+const PROFILE_XOBJECT_RESOLUTION_NS: u64 = 8u64
+const PROFILE_TEXT_OPERAND_NS: u64 = 9u64
+const PROFILE_PAGE_COUNT: u64 = 10u64
+const PROFILE_CONTENT_STREAM_COUNT: u64 = 11u64
+const PROFILE_DECODED_CONTENT_BYTES: u64 = 12u64
+const PROFILE_FONT_LOADS: u64 = 13u64
+const PROFILE_FORM_INVOCATIONS: u64 = 14u64
+const PROFILE_CONTENT_TOKENS: u64 = 15u64
+const PROFILE_TEXT_STRINGS: u64 = 16u64
+const PROFILE_OUTPUT_BYTES: u64 = 17u64
+const PROFILE_FIELD_COUNT: u64 = 18u64
 
 @derive(Copy, Eq, Show)
 priv enum TextTokenKind {
@@ -50,6 +69,31 @@ priv struct FontCacheEntry {
     name: Vec<u8>,
     resources_id: Option<pdf.ObjId>,
     decoder: FontDecoder,
+    weight: u64,
+}
+
+/// Coarse, opt-in stage timings and logical work counters.
+/// `content_interpretation_ns` is inclusive of nested Form calls and operand work.
+@derive(Eq)
+pub struct ExtractionProfile {
+    pub total_ns: u64,
+    pub parse_doc_ns: u64,
+    pub page_collection_ns: u64,
+    pub page_object_resolution_ns: u64,
+    pub font_load_ns: u64,
+    pub stream_object_resolution_ns: u64,
+    pub stream_decompression_ns: u64,
+    pub content_interpretation_ns: u64,
+    pub xobject_resolution_ns: u64,
+    pub text_operand_ns: u64,
+    pub page_count: u64,
+    pub content_stream_count: u64,
+    pub decoded_content_bytes: u64,
+    pub font_loads: u64,
+    pub form_invocations: u64,
+    pub content_tokens: u64,
+    pub text_strings: u64,
+    pub output_bytes: u64,
 }
 
 priv struct ExtractionState {
@@ -61,9 +105,17 @@ priv struct ExtractionState {
     form_invocations: u64,
     max_content_bytes: u64,
     content_bytes: u64,
+    profile_enabled: bool,
+    profile_values: Vec<u64>,
 }
 
-priv fn ExtractionState.new(max_content_bytes: u64) -> ExtractionState {
+priv fn ExtractionState.new(max_content_bytes: u64, profile_enabled: bool) -> ExtractionState {
+    let profile_values: Vec<u64> = []
+    if profile_enabled {
+        for _ in 0..PROFILE_FIELD_COUNT {
+            profile_values.push(0u64)
+        }
+    }
     ExtractionState {
         font_cache: [],
         font_cache_bytes: 0u64,
@@ -73,6 +125,8 @@ priv fn ExtractionState.new(max_content_bytes: u64) -> ExtractionState {
         form_invocations: 0u64,
         max_content_bytes,
         content_bytes: 0u64,
+        profile_enabled,
+        profile_values,
     }
 }
 
@@ -226,6 +280,48 @@ priv fn decoded_name_eq(data: [u8], token: TextToken, key: [u8]) -> bool {
         i += 1u64
     }
     at == key.len()
+}
+
+priv fn same_resource_scope(
+    doc: pdf.Doc,
+    left: Option<pdf.ObjId>,
+    right: Option<pdf.ObjId>,
+) -> bool {
+    match (left, right) {
+        (.Some(left_id), .Some(right_id)) => {
+            match (pdf.arena_get(doc.arena, left_id), pdf.arena_get(doc.arena, right_id)) {
+                (.Ref { num: left_num, gen: left_gen }, .Ref { num: right_num, gen: right_gen }) => {
+                    left_num == right_num && left_gen == right_gen
+                },
+                _ => left_id == right_id,
+            }
+        },
+        (.None, .None) => true,
+        _ => false,
+    }
+}
+
+priv fn retain_page_font_cache(
+    mut state: ExtractionState,
+    doc: pdf.Doc,
+    resources_id: Option<pdf.ObjId>,
+) {
+    let original_len = state.font_cache.len()
+    let retained_len: u64 = 0u64
+    let retained_bytes: u64 = 0u64
+    for i in 0..original_len {
+        if resources_id is .Some(_)
+            && same_resource_scope(doc, state.font_cache[i].resources_id, resources_id) {
+            if i != retained_len {
+                state.font_cache.swap(i, retained_len)
+            }
+            retained_bytes += state.font_cache[retained_len].weight
+            retained_len += 1u64
+        }
+    }
+    state.font_cache.truncate(retained_len)
+    state.font_cache_bytes = retained_bytes
+    state.active_font = .None
 }
 
 priv fn load_font_decoder(
@@ -556,9 +652,10 @@ priv fn append_text_token(
     data: [u8],
     token: TextToken,
     decoder: FontDecoder,
+    mut decoded: std.bytes.Bytes,
     mut out: std.bytes.Bytes,
 ) fails { pdf.Error, cmap.Error, Error } {
-    let decoded = std.bytes.Bytes.new()
+    decoded.clear()
     decode_text_string(data, token, mut decoded)?
     match decoder.map {
         .Some(map) => {
@@ -582,6 +679,7 @@ priv fn extract_content_bytes(
     resources_id: Option<pdf.ObjId>,
     stream: [u8],
     mut state: ExtractionState,
+    mut text_scratch: std.bytes.Bytes,
     form_depth: u64,
     mut out: std.bytes.Bytes,
 ) fails { pdf.Error, cmap.Error, Error } {
@@ -656,7 +754,19 @@ priv fn extract_content_bytes(
                 || text_token_is(stream, token, "'") || text_token_is(stream, token, "\"")) {
                 if pending is .Some(show) {
                     if state.active_font is .Some(index) {
-                        append_text_token(stream, show, state.font_cache[index].decoder, mut out)?
+                        let show_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
+                        append_text_token(
+                            stream,
+                            show,
+                            state.font_cache[index].decoder,
+                            mut text_scratch,
+                            mut out,
+                        )?
+                        if state.profile_enabled {
+                            state.profile_values[PROFILE_TEXT_OPERAND_NS] +=
+                                std.perf.now_ns() - show_start
+                            state.profile_values[PROFILE_TEXT_STRINGS] += 1u64
+                        }
                     } else {
                         fail .UnsupportedFont { offset: show.start }
                     }
@@ -668,7 +778,19 @@ priv fn extract_content_bytes(
                 }
                 for show in array_strings {
                     if state.active_font is .Some(index) {
-                        append_text_token(stream, show, state.font_cache[index].decoder, mut out)?
+                        let show_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
+                        append_text_token(
+                            stream,
+                            show,
+                            state.font_cache[index].decoder,
+                            mut text_scratch,
+                            mut out,
+                        )?
+                        if state.profile_enabled {
+                            state.profile_values[PROFILE_TEXT_OPERAND_NS] +=
+                                std.perf.now_ns() - show_start
+                            state.profile_values[PROFILE_TEXT_STRINGS] += 1u64
+                        }
                     } else {
                         fail .UnsupportedFont { offset: show.start }
                     }
@@ -683,7 +805,7 @@ priv fn extract_content_bytes(
                     }
                     let cached: Option<u64> = .None
                     for i in 0..state.font_cache.len() {
-                        if state.font_cache[i].resources_id == resources_id
+                        if same_resource_scope(doc, state.font_cache[i].resources_id, resources_id)
                             && decoded_name_eq(stream, font_name, state.font_cache[i].name.view_of()) {
                             cached = .Some(i)
                             break
@@ -693,6 +815,7 @@ priv fn extract_content_bytes(
                         state.active_font = .Some(index)
                     } else {
                         let key = decoded_name(stream, font_name)
+                        let font_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
                         let decoder = load_font_decoder(
                             data,
                             mut doc,
@@ -700,6 +823,11 @@ priv fn extract_content_bytes(
                             key.view_of(),
                             font_name.start,
                         )?
+                        if state.profile_enabled {
+                            state.profile_values[PROFILE_FONT_LOAD_NS] +=
+                                std.perf.now_ns() - font_start
+                            state.profile_values[PROFILE_FONT_LOADS] += 1u64
+                        }
                         let weight = match decoder.map {
                             .Some(map) => map.storage_bytes(),
                             .None => 0u64,
@@ -722,7 +850,12 @@ priv fn extract_content_bytes(
                             state.font_cache_bytes = 0u64
                             state.active_font = .None
                         }
-                        state.font_cache.push(FontCacheEntry { name: key, resources_id, decoder })
+                        state.font_cache.push(FontCacheEntry {
+                            name: key,
+                            resources_id,
+                            decoder,
+                            weight,
+                        })
                         state.font_cache_bytes += weight
                         state.active_font = .Some(state.font_cache.len() - 1u64)
                     }
@@ -734,6 +867,7 @@ priv fn extract_content_bytes(
                         fail .ContentWorkLimit
                     }
                     let name = decoded_name(stream, xobject_name)
+                    let xobject_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
                     let xobject = resolve_xobject(
                         data,
                         mut doc,
@@ -741,6 +875,10 @@ priv fn extract_content_bytes(
                         name.view_of(),
                         token.start,
                     )?
+                    if state.profile_enabled {
+                        state.profile_values[PROFILE_XOBJECT_RESOLUTION_NS] +=
+                            std.perf.now_ns() - xobject_start
+                    }
                     match xobject {
                         .Image => {},
                         .Form { id, resources_id: form_resources_id } => {
@@ -764,6 +902,7 @@ priv fn extract_content_bytes(
                                 id,
                                 form_resources_id,
                                 mut state,
+                                mut text_scratch,
                                 form_depth + 1u64,
                                 mut out,
                             )?
@@ -792,10 +931,16 @@ priv fn extract_content_object(
     id: pdf.ObjId,
     resources_id: Option<pdf.ObjId>,
     mut state: ExtractionState,
+    mut text_scratch: std.bytes.Bytes,
     form_depth: u64,
     mut out: std.bytes.Bytes,
 ) fails { pdf.Error, cmap.Error, Error } {
+    let resolve_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
     let resolved = pdf.resolve_obj(data, mut doc, id)?
+    if state.profile_enabled {
+        state.profile_values[PROFILE_STREAM_OBJECT_RESOLUTION_NS] +=
+            std.perf.now_ns() - resolve_start
+    }
     let .Stream { dict, data_src, data_start, data_len } = pdf.arena_get(doc.arena, resolved) else {
         fail .InvalidStream { obj_num: 0u64 }
     }
@@ -817,6 +962,7 @@ priv fn extract_content_object(
     } else {
         pdf.MAX_STREAM_DECODE
     }
+    let decode_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
     let decoded = pdf.decode_stream_with_dict(
         data,
         doc.arena,
@@ -825,19 +971,31 @@ priv fn extract_content_object(
         raw,
         decode_limit,
     )?
+    if state.profile_enabled {
+        state.profile_values[PROFILE_STREAM_DECOMPRESSION_NS] +=
+            std.perf.now_ns() - decode_start
+        state.profile_values[PROFILE_CONTENT_STREAM_COUNT] += 1u64
+        state.profile_values[PROFILE_DECODED_CONTENT_BYTES] += decoded.len()
+    }
     if decoded.len() > remaining_content_bytes {
         fail pdf.Error.LimitExceeded { what: "GlyphJet cumulative content streams" }
     }
     state.content_bytes += decoded.len()
+    let interpret_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
     extract_content_bytes(
         data,
         mut doc,
         resources_id,
         decoded.view_of(),
         mut state,
+        mut text_scratch,
         form_depth,
         mut out,
     )?
+    if state.profile_enabled {
+        state.profile_values[PROFILE_CONTENT_INTERPRETATION_NS] +=
+            std.perf.now_ns() - interpret_start
+    }
 }
 
 /// Extracts supported simple-font ASCII and direct ToUnicode text in content order.
@@ -852,14 +1010,13 @@ priv fn extract_text_with_content_limit(
     let doc = pdf.parse_doc(data)?
     let pages = pdf.collect_pages(data, mut doc)?
     let out = std.bytes.Bytes.new()
-    let state = ExtractionState.new(max_content_bytes)
+    let state = ExtractionState.new(max_content_bytes, false)
+    let text_scratch = std.bytes.Bytes.new()
     for page in pages {
         let page_id = pdf.get_obj(data, mut doc, page.obj_num)?
         let os = doc.objstm_pool.view_of()
         let resources_id = page.inh_resources
-        state.font_cache.clear()
-        state.font_cache_bytes = 0u64
-        state.active_font = .None
+        retain_page_font_cache(mut state, doc, resources_id)
         if pdf.dict_get(data, doc.arena, os, page_id, "Contents") is .Some(contents_id) {
             let resolved = pdf.resolve_obj(data, mut doc, contents_id)?
             match pdf.arena_get(doc.arena, resolved) {
@@ -869,6 +1026,7 @@ priv fn extract_text_with_content_limit(
                     resolved,
                     resources_id,
                     mut state,
+                    mut text_scratch,
                     0u64,
                     mut out,
                 )?,
@@ -885,6 +1043,7 @@ priv fn extract_text_with_content_limit(
                             content_id,
                             resources_id,
                             mut state,
+                            mut text_scratch,
                             0u64,
                             mut out,
                         )?
@@ -896,4 +1055,96 @@ priv fn extract_text_with_content_limit(
         out.push_bytes(b"\n\x0c")
     }
     out
+}
+
+/// Uses a separate opt-in driver so stage timing stays out of ordinary page traversal.
+pub fn extract_text_profiled(data: [u8]) -> (std.bytes.Bytes, ExtractionProfile) fails {
+    pdf.Error, cmap.Error, Error
+} {
+    let total_start = std.perf.now_ns()
+    let state = ExtractionState.new(pdf.MAX_DOC_TEXT_DECODE, true)
+    let parse_start = std.perf.now_ns()
+    let doc = pdf.parse_doc(data)?
+    state.profile_values[PROFILE_PARSE_DOC_NS] = std.perf.now_ns() - parse_start
+    let collect_start = std.perf.now_ns()
+    let pages = pdf.collect_pages(data, mut doc)?
+    state.profile_values[PROFILE_PAGE_COLLECTION_NS] = std.perf.now_ns() - collect_start
+    let out = std.bytes.Bytes.new()
+    let text_scratch = std.bytes.Bytes.new()
+    for page in pages {
+        state.profile_values[PROFILE_PAGE_COUNT] += 1u64
+        let page_start = std.perf.now_ns()
+        let page_id = pdf.get_obj(data, mut doc, page.obj_num)?
+        let os = doc.objstm_pool.view_of()
+        let resources_id = page.inh_resources
+        let contents_ref = pdf.dict_get(data, doc.arena, os, page_id, "Contents")
+        let resolved_contents: Option<pdf.ObjId> = if contents_ref is .Some(contents_id) {
+            .Some(pdf.resolve_obj(data, mut doc, contents_id)?)
+        } else {
+            .None
+        }
+        state.profile_values[PROFILE_PAGE_OBJECT_RESOLUTION_NS] +=
+            std.perf.now_ns() - page_start
+        retain_page_font_cache(mut state, doc, resources_id)
+        if resolved_contents is .Some(resolved) {
+            match pdf.arena_get(doc.arena, resolved) {
+                .Stream { .. } => extract_content_object(
+                    data,
+                    mut doc,
+                    resolved,
+                    resources_id,
+                    mut state,
+                    mut text_scratch,
+                    0u64,
+                    mut out,
+                )?,
+                .Array { start, len } => {
+                    let items = doc.arena.items()
+                    if start.to_u64() > items.len() || len.to_u64() > items.len() - start.to_u64() {
+                        fail .InvalidPageTree { msg: "page /Contents array is out of bounds" }
+                    }
+                    for i in 0..len.to_u64() {
+                        let content_id = doc.arena.items()[start.to_u64() + i]
+                        extract_content_object(
+                            data,
+                            mut doc,
+                            content_id,
+                            resources_id,
+                            mut state,
+                            mut text_scratch,
+                            0u64,
+                            mut out,
+                        )?
+                    }
+                },
+                _ => fail .InvalidStream { obj_num: 0u64 },
+            }
+        }
+        out.push_bytes(b"\n\x0c")
+    }
+    state.profile_values[PROFILE_FORM_INVOCATIONS] = state.form_invocations
+    state.profile_values[PROFILE_CONTENT_TOKENS] = state.content_work
+    state.profile_values[PROFILE_OUTPUT_BYTES] = out.len()
+    state.profile_values[PROFILE_TOTAL_NS] = std.perf.now_ns() - total_start
+    let profile = ExtractionProfile {
+        total_ns: state.profile_values[PROFILE_TOTAL_NS],
+        parse_doc_ns: state.profile_values[PROFILE_PARSE_DOC_NS],
+        page_collection_ns: state.profile_values[PROFILE_PAGE_COLLECTION_NS],
+        page_object_resolution_ns: state.profile_values[PROFILE_PAGE_OBJECT_RESOLUTION_NS],
+        font_load_ns: state.profile_values[PROFILE_FONT_LOAD_NS],
+        stream_object_resolution_ns: state.profile_values[PROFILE_STREAM_OBJECT_RESOLUTION_NS],
+        stream_decompression_ns: state.profile_values[PROFILE_STREAM_DECOMPRESSION_NS],
+        content_interpretation_ns: state.profile_values[PROFILE_CONTENT_INTERPRETATION_NS],
+        xobject_resolution_ns: state.profile_values[PROFILE_XOBJECT_RESOLUTION_NS],
+        text_operand_ns: state.profile_values[PROFILE_TEXT_OPERAND_NS],
+        page_count: state.profile_values[PROFILE_PAGE_COUNT],
+        content_stream_count: state.profile_values[PROFILE_CONTENT_STREAM_COUNT],
+        decoded_content_bytes: state.profile_values[PROFILE_DECODED_CONTENT_BYTES],
+        font_loads: state.profile_values[PROFILE_FONT_LOADS],
+        form_invocations: state.profile_values[PROFILE_FORM_INVOCATIONS],
+        content_tokens: state.profile_values[PROFILE_CONTENT_TOKENS],
+        text_strings: state.profile_values[PROFILE_TEXT_STRINGS],
+        output_bytes: state.profile_values[PROFILE_OUTPUT_BYTES],
+    }
+    (out, profile)
 }

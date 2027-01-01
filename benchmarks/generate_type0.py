@@ -10,8 +10,18 @@ import argparse
 from pathlib import Path
 
 
-def make_pdf(glyph_count: int) -> tuple[bytes, bytes]:
-    content = b"BT /F1 12 Tf <" + b"0001" * glyph_count + b"> Tj ET"
+def make_pdf(glyph_count: int, text_ops: int = 1) -> tuple[bytes, bytes]:
+    if glyph_count < 1:
+        raise ValueError("glyph_count must be positive")
+    if not 1 <= text_ops <= glyph_count:
+        raise ValueError("text_ops must be between 1 and glyph_count")
+
+    base_count, extra = divmod(glyph_count, text_ops)
+    shows = []
+    for index in range(text_ops):
+        count = base_count + (1 if index < extra else 0)
+        shows.append(b"<" + b"0001" * count + b"> Tj")
+    content = b"BT /F1 12 Tf " + b" ".join(shows) + b" ET"
     cmap = (
         b"1 begincodespacerange <0000> <FFFF> endcodespacerange "
         b"1 beginbfchar <0001> <0645> endbfchar"
@@ -66,11 +76,19 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pdf", type=Path, help="output PDF path")
     parser.add_argument("--glyphs", type=int, default=1000, help="mapped codes to emit")
+    parser.add_argument(
+        "--text-ops",
+        type=int,
+        default=1,
+        help="split the codes across this many text-show operators",
+    )
     args = parser.parse_args()
     if args.glyphs < 1:
         parser.error("--glyphs must be positive")
+    if not 1 <= args.text_ops <= args.glyphs:
+        parser.error("--text-ops must be between 1 and --glyphs")
 
-    pdf, gold = make_pdf(args.glyphs)
+    pdf, gold = make_pdf(args.glyphs, args.text_ops)
     args.pdf.parent.mkdir(parents=True, exist_ok=True)
     gold_path = args.pdf.with_suffix(args.pdf.suffix + ".gold")
     args.pdf.write_bytes(pdf)
