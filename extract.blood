@@ -1,6 +1,8 @@
 namespace glyphjet
 
 const MAX_CONTENT_TOKENS: u64 = 4_000_000u64
+const MAX_FORM_DEPTH: u64 = 32u64
+const MAX_FORM_INVOCATIONS: u64 = 65_536u64
 const MAX_EXTRACTED_TEXT: u64 = 268_435_456u64
 const MAX_FONT_CACHE_ENTRIES: u64 = 256u64
 const MAX_FONT_CACHE_BYTES: u64 = 67_108_864u64
@@ -38,9 +40,38 @@ priv struct FontDecoder {
     requires_map: bool,
 }
 
+@derive(Copy)
+priv enum XObjectKind {
+    Image,
+    Form { id: pdf.ObjId, resources_id: Option<pdf.ObjId> },
+}
+
 priv struct FontCacheEntry {
     name: Vec<u8>,
+    resources_id: Option<pdf.ObjId>,
     decoder: FontDecoder,
+}
+
+priv struct ExtractionState {
+    font_cache: Vec<FontCacheEntry>,
+    font_cache_bytes: u64,
+    active_font: Option<u64>,
+    form_stack: Vec<pdf.ObjId>,
+    content_work: u64,
+    form_invocations: u64,
+    content_bytes: u64,
+}
+
+priv fn ExtractionState.new() -> ExtractionState {
+    ExtractionState {
+        font_cache: [],
+        font_cache_bytes: 0u64,
+        active_font: .None,
+        form_stack: [],
+        content_work: 0u64,
+        form_invocations: 0u64,
+        content_bytes: 0u64,
+    }
 }
 
 priv fn text_space(b: u8) -> bool {
@@ -372,13 +403,13 @@ priv fn decode_text_string(data: [u8], token: TextToken, mut out: std.bytes.Byte
     }
 }
 
-priv fn validate_image_xobject(
+priv fn resolve_xobject(
     data: [u8],
     mut doc: pdf.Doc,
     resources_id: Option<pdf.ObjId>,
     name: [u8],
     offset: u64,
-) fails { pdf.Error, Error } {
+) -> XObjectKind fails { pdf.Error, Error } {
     let .Some(resources_ref) = resources_id else {
         fail .UnsupportedContent { offset }
     }
@@ -399,11 +430,9 @@ priv fn validate_image_xobject(
         fail .UnsupportedContent { offset }
     }
     let xobject = pdf.resolve_obj(data, mut doc, xobject_ref)?
-    let is_stream = match pdf.arena_get(doc.arena, xobject) {
-        .Stream { .. } => true,
-        _ => false,
+    let .Stream { .. } = pdf.arena_get(doc.arena, xobject) else {
+        fail .UnsupportedContent { offset }
     }
-    if !is_stream { fail .UnsupportedContent { offset } }
     let subtype = {
         let os = doc.objstm_pool.view_of()
         pdf.dict_get(data, doc.arena, os, xobject, "Subtype")
@@ -415,7 +444,54 @@ priv fn validate_image_xobject(
         let os = doc.objstm_pool.view_of()
         pdf.obj_is_name(data, doc.arena, os, subtype, "Image")
     }
-    if !is_image { fail .UnsupportedContent { offset } }
+    if is_image { return .Image }
+    let is_form = {
+        let os = doc.objstm_pool.view_of()
+        pdf.obj_is_name(data, doc.arena, os, subtype, "Form")
+    }
+    if !is_form { fail .UnsupportedContent { offset } }
+    let bbox_ref = {
+        let os = doc.objstm_pool.view_of()
+        pdf.dict_get(data, doc.arena, os, xobject, "BBox")
+    }
+    let .Some(bbox_ref) = bbox_ref else {
+        fail .UnsupportedContent { offset }
+    }
+    let bbox = pdf.resolve_obj(data, mut doc, bbox_ref)?
+    let .Array { start, len } = pdf.arena_get(doc.arena, bbox) else {
+        fail .UnsupportedContent { offset }
+    }
+    if len != 4u32 { fail .UnsupportedContent { offset } }
+    let bbox_items = doc.arena.items()
+    let bbox_start = start.to_u64()
+    if bbox_start > bbox_items.len() || 4u64 > bbox_items.len() - bbox_start {
+        fail .UnsupportedContent { offset }
+    }
+    let bbox_ids = bbox_items[bbox_start..bbox_start + 4u64].to_vec()
+    for bbox_id in bbox_ids {
+        let coordinate = pdf.resolve_obj(data, mut doc, bbox_id)?
+        let is_number = match pdf.arena_get(doc.arena, coordinate) {
+            .Int(_) => true,
+            .Real(_) => true,
+            _ => false,
+        }
+        if !is_number { fail .UnsupportedContent { offset } }
+    }
+    let form_resources = {
+        let os = doc.objstm_pool.view_of()
+        pdf.dict_get(data, doc.arena, os, xobject, "Resources")
+    }
+    let resolved_resources_id: Option<pdf.ObjId> = match form_resources {
+        .Some(resources_ref) => {
+            let resources = pdf.resolve_obj(data, mut doc, resources_ref)?
+            if !(pdf.arena_get(doc.arena, resources) is .Dict { .. }) {
+                fail .UnsupportedContent { offset }
+            }
+            .Some(resources)
+        },
+        .None => resources_id,
+    }
+    .Form { id: xobject, resources_id: resolved_resources_id }
 }
 
 priv fn append_ascii_bytes(raw: [u8], mut out: std.bytes.Bytes) fails { pdf.Error, Error } {
@@ -503,9 +579,8 @@ priv fn extract_content_bytes(
     mut doc: pdf.Doc,
     resources_id: Option<pdf.ObjId>,
     stream: [u8],
-    mut font_cache: Vec<FontCacheEntry>,
-    mut font_cache_bytes: u64,
-    mut active_font: Option<u64>,
+    mut state: ExtractionState,
+    form_depth: u64,
     mut out: std.bytes.Bytes,
 ) fails { pdf.Error, cmap.Error, Error } {
     let scanner = TextScanner { pos: 0u64, tokens: 0u64 }
@@ -518,6 +593,8 @@ priv fn extract_content_bytes(
     let array_strings: Vec<TextToken> = []
     while true {
         let token = next_text_token(mut scanner, stream)?
+        state.content_work += 1u64
+        if state.content_work > MAX_CONTENT_TOKENS { fail .ContentWorkLimit }
         if token.kind is TextTokenKind.End {
             if in_array || pending_tj_array {
                 fail .UnsupportedContent { offset: token.start }
@@ -576,8 +653,8 @@ priv fn extract_content_bytes(
             } else if in_text && (text_token_is(stream, token, "Tj")
                 || text_token_is(stream, token, "'") || text_token_is(stream, token, "\"")) {
                 if pending is .Some(show) {
-                    if active_font is .Some(index) {
-                        append_text_token(stream, show, font_cache[index].decoder, mut out)?
+                    if state.active_font is .Some(index) {
+                        append_text_token(stream, show, state.font_cache[index].decoder, mut out)?
                     } else {
                         fail .UnsupportedFont { offset: show.start }
                     }
@@ -588,8 +665,8 @@ priv fn extract_content_bytes(
                     fail .UnsupportedContent { offset: token.start }
                 }
                 for show in array_strings {
-                    if active_font is .Some(index) {
-                        append_text_token(stream, show, font_cache[index].decoder, mut out)?
+                    if state.active_font is .Some(index) {
+                        append_text_token(stream, show, state.font_cache[index].decoder, mut out)?
                     } else {
                         fail .UnsupportedFont { offset: show.start }
                     }
@@ -603,14 +680,15 @@ priv fn extract_content_bytes(
                         fail .ContentWorkLimit
                     }
                     let cached: Option<u64> = .None
-                    for i in 0..font_cache.len() {
-                        if decoded_name_eq(stream, font_name, font_cache[i].name.view_of()) {
+                    for i in 0..state.font_cache.len() {
+                        if state.font_cache[i].resources_id == resources_id
+                            && decoded_name_eq(stream, font_name, state.font_cache[i].name.view_of()) {
                             cached = .Some(i)
                             break
                         }
                     }
                     if cached is .Some(index) {
-                        active_font = .Some(index)
+                        state.active_font = .Some(index)
                     } else {
                         let key = decoded_name(stream, font_name)
                         let decoder = load_font_decoder(
@@ -635,15 +713,16 @@ priv fn extract_content_bytes(
                             fail .ContentWorkLimit
                         }
                         let weight = weight + cid_weight
-                        if font_cache.len() >= MAX_FONT_CACHE_ENTRIES
-                            || weight > MAX_FONT_CACHE_BYTES - font_cache_bytes {
-                            font_cache.clear()
-                            font_cache_bytes = 0u64
-                            active_font = .None
+                        if state.font_cache.len() >= MAX_FONT_CACHE_ENTRIES
+                            || weight > MAX_FONT_CACHE_BYTES - state.font_cache_bytes {
+                            if form_depth > 0u64 { fail .ContentWorkLimit }
+                            state.font_cache.clear()
+                            state.font_cache_bytes = 0u64
+                            state.active_font = .None
                         }
-                        font_cache.push(FontCacheEntry { name: key, decoder })
-                        font_cache_bytes += weight
-                        active_font = .Some(font_cache.len() - 1u64)
+                        state.font_cache.push(FontCacheEntry { name: key, resources_id, decoder })
+                        state.font_cache_bytes += weight
+                        state.active_font = .Some(state.font_cache.len() - 1u64)
                     }
                 }
                 pending_font = .None
@@ -653,13 +732,43 @@ priv fn extract_content_bytes(
                         fail .ContentWorkLimit
                     }
                     let name = decoded_name(stream, xobject_name)
-                    validate_image_xobject(
+                    let xobject = resolve_xobject(
                         data,
                         mut doc,
                         resources_id,
                         name.view_of(),
                         token.start,
                     )?
+                    match xobject {
+                        .Image => {},
+                        .Form { id, resources_id: form_resources_id } => {
+                            for i in 0..state.form_stack.len() {
+                                if state.form_stack[i] == id {
+                                    fail .FormCycle { offset: token.start }
+                                }
+                            }
+                            if form_depth >= MAX_FORM_DEPTH {
+                                fail .FormDepthLimit { offset: token.start }
+                            }
+                            if state.form_invocations >= MAX_FORM_INVOCATIONS {
+                                fail .ContentWorkLimit
+                            }
+                            state.form_invocations += 1u64
+                            state.form_stack.push(id)
+                            let saved_active_font = state.active_font
+                            extract_content_object(
+                                data,
+                                mut doc,
+                                id,
+                                form_resources_id,
+                                mut state,
+                                form_depth + 1u64,
+                                mut out,
+                            )?
+                            state.form_stack.truncate(state.form_stack.len() - 1u64)
+                            state.active_font = saved_active_font
+                        },
+                    }
                 } else {
                     fail .UnsupportedContent { offset: token.start }
                 }
@@ -680,9 +789,8 @@ priv fn extract_content_object(
     mut doc: pdf.Doc,
     id: pdf.ObjId,
     resources_id: Option<pdf.ObjId>,
-    mut font_cache: Vec<FontCacheEntry>,
-    mut font_cache_bytes: u64,
-    mut active_font: Option<u64>,
+    mut state: ExtractionState,
+    form_depth: u64,
     mut out: std.bytes.Bytes,
 ) fails { pdf.Error, cmap.Error, Error } {
     let resolved = pdf.resolve_obj(data, mut doc, id)?
@@ -698,22 +806,34 @@ priv fn extract_content_object(
         fail .InvalidStream { obj_num: 0u64 }
     }
     let raw = source[data_start..data_start + data_len]
+    if state.content_bytes >= pdf.MAX_DOC_TEXT_DECODE {
+        fail pdf.Error.LimitExceeded { what: "GlyphJet cumulative content streams" }
+    }
+    let remaining_content_bytes = pdf.MAX_DOC_TEXT_DECODE - state.content_bytes
+    let decode_limit = if remaining_content_bytes < pdf.MAX_STREAM_DECODE {
+        remaining_content_bytes
+    } else {
+        pdf.MAX_STREAM_DECODE
+    }
     let decoded = pdf.decode_stream_with_dict(
         data,
         doc.arena,
         doc.objstm_pool.view_of(),
         dict,
         raw,
-        pdf.MAX_STREAM_DECODE,
+        decode_limit,
     )?
+    if decoded.len() > remaining_content_bytes {
+        fail pdf.Error.LimitExceeded { what: "GlyphJet cumulative content streams" }
+    }
+    state.content_bytes += decoded.len()
     extract_content_bytes(
         data,
         mut doc,
         resources_id,
         decoded.view_of(),
-        mut font_cache,
-        mut font_cache_bytes,
-        mut active_font,
+        mut state,
+        form_depth,
         mut out,
     )?
 }
@@ -723,13 +843,14 @@ pub fn extract_text(data: [u8]) -> std.bytes.Bytes fails { pdf.Error, cmap.Error
     let doc = pdf.parse_doc(data)?
     let pages = pdf.collect_pages(data, mut doc)?
     let out = std.bytes.Bytes.new()
+    let state = ExtractionState.new()
     for page in pages {
         let page_id = pdf.get_obj(data, mut doc, page.obj_num)?
         let os = doc.objstm_pool.view_of()
         let resources_id = page.inh_resources
-        let font_cache: Vec<FontCacheEntry> = []
-        let font_cache_bytes: u64 = 0u64
-        let active_font: Option<u64> = .None
+        state.font_cache.clear()
+        state.font_cache_bytes = 0u64
+        state.active_font = .None
         if pdf.dict_get(data, doc.arena, os, page_id, "Contents") is .Some(contents_id) {
             let resolved = pdf.resolve_obj(data, mut doc, contents_id)?
             match pdf.arena_get(doc.arena, resolved) {
@@ -738,9 +859,8 @@ pub fn extract_text(data: [u8]) -> std.bytes.Bytes fails { pdf.Error, cmap.Error
                     mut doc,
                     resolved,
                     resources_id,
-                    mut font_cache,
-                    mut font_cache_bytes,
-                    mut active_font,
+                    mut state,
+                    0u64,
                     mut out,
                 )?,
                 .Array { start, len } => {
@@ -755,9 +875,8 @@ pub fn extract_text(data: [u8]) -> std.bytes.Bytes fails { pdf.Error, cmap.Error
                             mut doc,
                             content_id,
                             resources_id,
-                            mut font_cache,
-                            mut font_cache_bytes,
-                            mut active_font,
+                            mut state,
+                            0u64,
                             mut out,
                         )?
                     }

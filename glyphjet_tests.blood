@@ -1,5 +1,220 @@
 namespace glyphjet
 
+priv fn append_test_number(mut out: std.bytes.Bytes, value: u64, width: u64) {
+    let text = "$value"
+    let digits = std.bytes.of_str(text)
+    let padding = if width > digits.len() { width - digits.len() } else { 0u64 }
+    for _ in 0..padding {
+        out.push_byte('0')
+    }
+    out.push_bytes(digits.view_of())
+}
+
+priv fn test_pdf_stream(content: [u8], entries: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"<< /Length ")
+    append_test_number(mut out, content.len(), 0u64)
+    if entries.len() > 0 {
+        out.push_byte(' ')
+        let entry_bytes = std.bytes.of_str(entries)
+        out.push_bytes(entry_bytes.view_of())
+    }
+    out.push_bytes(b" >>\nstream\n")
+    out.push_bytes(content)
+    out.push_bytes(b"\nendstream")
+    out.view_of().to_vec()
+}
+
+priv fn test_pdf(objects: Vec<Vec<u8>>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let offsets: Vec<u64> = []
+    out.push_bytes(b"%PDF-1.4\n")
+    for i in 0..objects.len() {
+        offsets.push(out.len())
+        append_test_number(mut out, i + 1u64, 0u64)
+        out.push_bytes(b" 0 obj\n")
+        out.push_bytes(objects[i].view_of())
+        out.push_bytes(b"\nendobj\n")
+    }
+    let xref = out.len()
+    out.push_bytes(b"xref\n0 ")
+    append_test_number(mut out, objects.len() + 1u64, 0u64)
+    out.push_bytes(b"\n0000000000 65535 f \n")
+    for offset in offsets {
+        append_test_number(mut out, offset, 10u64)
+        out.push_bytes(b" 00000 n \n")
+    }
+    out.push_bytes(b"trailer\n<< /Size ")
+    append_test_number(mut out, objects.len() + 1u64, 0u64)
+    out.push_bytes(b" /Root 1 0 R >>\nstartxref\n")
+    append_test_number(mut out, xref, 0u64)
+    out.push_bytes(b"\n%%EOF\n")
+    out.view_of().to_vec()
+}
+
+priv fn one_page_form_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf (Before) Tj ET /Fm0 Do /Fm0 Do BT /F1 12 Tf (After) Tj ET",
+        "",
+    ))
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec())
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf (Inside) Tj ET",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << /F1 5 0 R >> >>",
+    ))
+    test_pdf(objects)
+}
+
+priv fn one_page_scoped_form_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf (A) Tj ET /Fm0 Do BT (C) Tj ET",
+        "",
+    ))
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec())
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf <0001> Tj ET",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << /F1 7 0 R >> >>",
+    ))
+    objects.push(
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding /Identity-H /DescendantFonts [8 0 R] /ToUnicode 9 0 R >>".to_vec(),
+    )
+    objects.push(
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <0645> endbfchar",
+        "",
+    ))
+    test_pdf(objects)
+}
+
+priv fn one_page_form_cycle_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm0 4 0 R >> >> /Contents 5 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"/Fm0 Do",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /Fm0 4 0 R >> >>",
+    ))
+    objects.push(test_pdf_stream(b"/Fm0 Do", ""))
+    test_pdf(objects)
+}
+
+priv fn one_page_invalid_bbox_form_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm0 4 0 R >> >> /Contents 5 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"q",
+        "/Type /XObject /Subtype /Form /BBox [(0) 0 1 1] /Resources << >>",
+    ))
+    objects.push(test_pdf_stream(b"/Fm0 Do", ""))
+    test_pdf(objects)
+}
+
+priv fn one_page_invalid_resources_form_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm0 4 0 R >> >> /Contents 5 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources 7 0 R",
+    ))
+    objects.push(test_pdf_stream(b"/Fm0 Do", ""))
+    objects.push(b"null".to_vec())
+    objects.push(b"42".to_vec())
+    test_pdf(objects)
+}
+
+priv fn one_page_repeated_form_pdf(invocations: u64) -> Vec<u8> {
+    let content = std.bytes.Bytes.new()
+    for _ in 0..invocations {
+        content.push_bytes(b"/Fm0 Do ")
+    }
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm0 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(content.view_of(), ""))
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec())
+    objects.push(test_pdf_stream(
+        b"",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << >>",
+    ))
+    test_pdf(objects)
+}
+
+priv fn one_page_nested_form_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf (A) Tj ET /Fm0 Do BT (D) Tj ET",
+        "",
+    ))
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec())
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf (B) Tj ET /Fm1 Do",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << /F1 5 0 R >> /XObject << /Fm1 7 0 R >> >>",
+    ))
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf (C) Tj ET",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1]",
+    ))
+    test_pdf(objects)
+}
+
+priv fn form_depth_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm0 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(b"/Fm0 Do", ""))
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec())
+    for i in 0..33u64 {
+        let entries = if i < 32u64 {
+            let next_id = 7u64 + i
+            "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /Next ${next_id} 0 R >> >>"
+        } else {
+            "/Type /XObject /Subtype /Form /BBox [0 0 1 1]"
+        }
+        if i < 32u64 {
+            objects.push(test_pdf_stream(b"/Next Do", entries))
+        } else {
+            objects.push(test_pdf_stream(b"q", entries))
+        }
+    }
+    test_pdf(objects)
+}
+
 priv fn one_page_ascii_pdf() -> Vec<u8> {
     b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 45 >>\nstream\nBT /F1 12 Tf 72 720 Td (Hello GlyphJet) Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000336 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n406\n%%EOF\n".to_vec()
 }
@@ -28,7 +243,97 @@ test "continues text extraction after an image XObject invocation" {
     assert std.bytes.eq(text.view_of(), b"Hello GlyphJet\n\x0c")
 }
 
-test "rejects a Form XObject rather than skipping its text" {
+test "extracts and repeats text in Form XObjects in invocation order" {
+    let pdf = one_page_form_pdf()
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"BeforeInsideInsideAfter\n\x0c")
+}
+
+test "uses Form resources without leaking the Form font into the caller" {
+    let pdf = one_page_scoped_form_pdf()
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"A\xD9\x85C\n\x0c")
+}
+
+test "inherits caller resources for a Form without a Resources entry" {
+    let pdf = one_page_form_pdf()
+    let form_resources = b"/Resources << /Font << /F1 5 0 R >> >>"
+    let at = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), form_resources)
+    assert at < pdf.len()
+    for i in 0..form_resources.len() {
+        pdf[at + i] = 32u8
+    }
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"BeforeInsideInsideAfter\n\x0c")
+}
+
+test "extracts text from nested Forms in traversal order" {
+    let pdf = one_page_nested_form_pdf()
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"ABCD\n\x0c")
+}
+
+test "rejects cyclic Form XObject invocation explicitly" {
+    let pdf = one_page_form_cycle_pdf()
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.FormCycle { .. } => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects nonnumeric Form BBox coordinates" {
+    let pdf = one_page_invalid_bbox_form_pdf()
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { .. } => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects a Form whose Resources entry is not a dictionary" {
+    let pdf = one_page_invalid_resources_form_pdf()
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { .. } => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects excessive Form XObject nesting explicitly" {
+    let pdf = form_depth_pdf()
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.FormDepthLimit { .. } => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "bounds repeated Form invocations across one content stream" {
+    let pdf = one_page_repeated_form_pdf(65_537u64)
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.ContentWorkLimit => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects a malformed Form XObject rather than skipping it" {
     let pdf = one_page_image_xobject_pdf()
     let subtype = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"/Subtype /Image")
     assert subtype < pdf.len()
@@ -317,6 +622,13 @@ test "decodes escaped newlines in literal text strings" {
 test "classifies unsupported font mappings without exposing document bytes" {
     let message = format_extraction_error(Error.UnsupportedFont { offset: 27u64 })
     assert message == "unsupported or unresolved font mapping at stream byte 27"
+}
+
+test "formats bounded Form traversal failures explicitly" {
+    let cycle = format_extraction_error(Error.FormCycle { offset: 9u64 })
+    assert cycle == "cyclic Form XObject invocation at stream byte 9"
+    let depth = format_extraction_error(Error.FormDepthLimit { offset: 17u64 })
+    assert depth == "Form XObject nesting limit exceeded at stream byte 17"
 }
 
 test "classifies unsupported CMap inheritance explicitly" {

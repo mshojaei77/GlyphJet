@@ -8,6 +8,8 @@ pub enum Error {
     MalformedMapping { offset: u64, destination: Vec<u8> },
     UnsupportedFont { offset: u64 },
     UnsupportedContent { offset: u64 },
+    FormCycle { offset: u64 },
+    FormDepthLimit { offset: u64 },
     ContentWorkLimit,
 }
 
@@ -19,6 +21,8 @@ pub fn format_extraction_error(error: Error) -> str {
         .MalformedMapping { offset, .. } => "malformed ToUnicode destination at stream byte $offset",
         .UnsupportedFont { offset } => "unsupported or unresolved font mapping at stream byte $offset",
         .UnsupportedContent { offset } => "unsupported or malformed content operator at stream byte $offset",
+        .FormCycle { offset } => "cyclic Form XObject invocation at stream byte $offset",
+        .FormDepthLimit { offset } => "Form XObject nesting limit exceeded at stream byte $offset",
         .ContentWorkLimit => "content processing work limit exceeded",
     }
 }
@@ -72,6 +76,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         },
         Error.UnsupportedContent { offset } => {
             std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.UnsupportedContent { offset })}")
+            return 1
+        },
+        Error.FormCycle { offset } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.FormCycle { offset })}")
+            return 1
+        },
+        Error.FormDepthLimit { offset } => {
+            std.sys.Stdio.eprintln("glyphjet: ${format_extraction_error(Error.FormDepthLimit { offset })}")
             return 1
         },
         Error.ContentWorkLimit => {

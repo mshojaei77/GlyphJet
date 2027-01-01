@@ -50,6 +50,12 @@ After adding Identity-H/V and bounded embedded Encoding-CMap source-to-CID valid
 
 This small synthetic sample does not establish a speedup over the earlier 17.588 μs median: the difference is within this workload's run-to-run variation, and the new path adds one allocation and 320 heap bytes per extraction. A generic shared decoder experiment measured 20.038 μs median and was rejected; the fixed-width Identity decoder was restored after this regression. Raw machine-readable runs are kept in the ignored local benchmark directory.
 
+### Bounded Form traversal slice
+
+After adding nested Form traversal and document-wide content-work accounting, five more release-process runs used the same 4,963-byte PDF and 2,002-byte exact gold. Per-process medians were 18.153, 17.507, 17.498, 17.432 and 17.420 μs/extraction; the median of those medians was 17.498 μs. The corresponding p95 values were 18.775, 17.720, 17.883, 18.729 and 17.890 μs. All runs reported 41 allocations and 24,064 heap bytes per extraction.
+
+The median is 1.5% higher than the preceding 17.246 μs sample, on a fixture that does not invoke a Form. This is an observed difference between small sequential samples, not a paired attribution or a general performance conclusion. The output still matched gold in every run; raw results remain ignored locally.
+
 ## Optimization experiments
 
 | Experiment | Compare | Measure |

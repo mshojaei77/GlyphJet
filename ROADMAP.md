@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: foundation in progress. The initial ASCII CLI slice remains supported. Bounded ToUnicode `bfchar`/`bfrange` decoding now works with Identity-H/V and embedded Encoding CMaps using codespaces, `cidchar`, and `cidrange`; independent synthetic tests keep source-code length, CID, and Unicode lookup distinct. Page-level image XObjects are identified and skipped; text surrounding them continues to extract. Form XObjects and general composite-font support remain incomplete: predefined and inherited CMaps, GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction are not implemented. Synthetic smoke timing is not representative or competitive evidence.
+Status: foundation in progress. The initial ASCII CLI slice remains supported. Bounded ToUnicode `bfchar`/`bfrange` decoding now works with Identity-H/V and embedded Encoding CMaps using codespaces, `cidchar`, and `cidrange`; independent synthetic tests keep source-code length, CID, and Unicode lookup distinct. Image XObjects are identified and skipped; text surrounding them continues to extract. Nested Form XObjects are traversed with scoped or inherited resources, and cycle, depth, invocation, stream-byte and token work are bounded. General composite-font support remains incomplete: predefined and inherited CMaps, GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction are not implemented. Synthetic smoke timing is not representative or competitive evidence.
 
 ## 0 — Foundation
 
@@ -9,7 +9,8 @@ Status: foundation in progress. The initial ASCII CLI slice remains supported. B
 - [x] Add an independent synthetic one-page ASCII PDF fixture and a regression test for extraction and rejection of raw non-ASCII bytes.
 - [x] Add a reproducible native in-memory extraction benchmark driver and synthetic Type0 fixture generator; no real-font or competitive performance claim is established.
 - [x] Parse bounded embedded Encoding CMaps with mixed-width codespaces, `cidchar`, and `cidrange`; support `Identity-H` and `Identity-V` source-to-CID mapping.
-- [x] Identify and skip page-level image XObjects without stopping extraction of surrounding text; explicitly reject Forms pending bounded traversal support.
+- [x] Identify and skip image XObjects without stopping extraction of surrounding text; classify unsupported XObject subtypes explicitly.
+- [x] Traverse repeated and nested Form XObjects with own/inherited resource scope and explicit cycle/depth/work bounds.
 - [ ] Expand the fixture generator and baseline adapters; measure baseline parsing, extraction and failures.
 - [ ] Review each proposed upstream file, asset and license before porting; update the provenance ledger.
 - [ ] Measure baseline container parsing and extraction, including failures.
@@ -22,7 +23,7 @@ Gate: build and test invocations and one independently specified expected output
 - [ ] Complete length-aware ToUnicode and Encoding CMaps, `usecmap` inheritance, predefined maps, CID/GID resolution, simple-font encodings and width lookup.
 - [ ] Decode Unicode sequences, surrogate pairs and ligatures without silent loss.
 - [ ] Establish the Unicode Correctness Suite with independent gold fixtures and protected clean regressions.
-- [ ] Interpret text state and transformations, TJ numeric operands, Form XObjects and marked content/ActualText.
+- [ ] Complete text state and transformation interpretation, preserve TJ numeric operands, and implement marked content/ActualText.
 - [ ] Preserve occurrence identities, positioned glyphs and explicit unresolved mappings.
 - [ ] Implement Bidirectional Text Reconstruction with clusters, geometry, mixed-direction numeric runs, word boundaries and source-control preservation.
 - [ ] Deliver CLI and native API for plain text and positioned JSON.
