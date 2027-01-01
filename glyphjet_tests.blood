@@ -167,6 +167,22 @@ priv fn one_page_repeated_form_pdf(invocations: u64) -> Vec<u8> {
     test_pdf(objects)
 }
 
+priv fn one_page_small_form_budget_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm0 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(b"/Fm0 Do", ""))
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec())
+    objects.push(test_pdf_stream(
+        b"q Q",
+        "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << >>",
+    ))
+    test_pdf(objects)
+}
+
 priv fn one_page_nested_form_pdf() -> Vec<u8> {
     let objects: Vec<Vec<u8>> = []
     objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
@@ -331,6 +347,24 @@ test "bounds repeated Form invocations across one content stream" {
         e => fail e,
     }
     assert rejected
+}
+
+test "enforces the cumulative decoded-content byte limit across a Form" {
+    let pdf = one_page_small_form_budget_pdf()
+    let rejected = try {
+        let _ = extract_text_with_content_limit(pdf.view_of(), 9u64)?
+        false
+    } catch {
+        pdf.Error.LimitExceeded { .. } => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "accepts content streams whose cumulative bytes equal the configured limit" {
+    let pdf = one_page_small_form_budget_pdf()
+    let text = extract_text_with_content_limit(pdf.view_of(), 10u64)?
+    assert std.bytes.eq(text.view_of(), b"\n\x0c")
 }
 
 test "rejects a malformed Form XObject rather than skipping it" {

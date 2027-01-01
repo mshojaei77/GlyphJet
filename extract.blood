@@ -59,10 +59,11 @@ priv struct ExtractionState {
     form_stack: Vec<pdf.ObjId>,
     content_work: u64,
     form_invocations: u64,
+    max_content_bytes: u64,
     content_bytes: u64,
 }
 
-priv fn ExtractionState.new() -> ExtractionState {
+priv fn ExtractionState.new(max_content_bytes: u64) -> ExtractionState {
     ExtractionState {
         font_cache: [],
         font_cache_bytes: 0u64,
@@ -70,6 +71,7 @@ priv fn ExtractionState.new() -> ExtractionState {
         form_stack: [],
         content_work: 0u64,
         form_invocations: 0u64,
+        max_content_bytes,
         content_bytes: 0u64,
     }
 }
@@ -806,10 +808,10 @@ priv fn extract_content_object(
         fail .InvalidStream { obj_num: 0u64 }
     }
     let raw = source[data_start..data_start + data_len]
-    if state.content_bytes >= pdf.MAX_DOC_TEXT_DECODE {
+    if state.content_bytes >= state.max_content_bytes {
         fail pdf.Error.LimitExceeded { what: "GlyphJet cumulative content streams" }
     }
-    let remaining_content_bytes = pdf.MAX_DOC_TEXT_DECODE - state.content_bytes
+    let remaining_content_bytes = state.max_content_bytes - state.content_bytes
     let decode_limit = if remaining_content_bytes < pdf.MAX_STREAM_DECODE {
         remaining_content_bytes
     } else {
@@ -840,10 +842,17 @@ priv fn extract_content_object(
 
 /// Extracts supported simple-font ASCII and direct ToUnicode text in content order.
 pub fn extract_text(data: [u8]) -> std.bytes.Bytes fails { pdf.Error, cmap.Error, Error } {
+    extract_text_with_content_limit(data, pdf.MAX_DOC_TEXT_DECODE)?
+}
+
+priv fn extract_text_with_content_limit(
+    data: [u8],
+    max_content_bytes: u64,
+) -> std.bytes.Bytes fails { pdf.Error, cmap.Error, Error } {
     let doc = pdf.parse_doc(data)?
     let pages = pdf.collect_pages(data, mut doc)?
     let out = std.bytes.Bytes.new()
-    let state = ExtractionState.new()
+    let state = ExtractionState.new(max_content_bytes)
     for page in pages {
         let page_id = pdf.get_obj(data, mut doc, page.obj_num)?
         let os = doc.objstm_pool.view_of()
