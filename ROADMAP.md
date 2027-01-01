@@ -1,10 +1,12 @@
 # Roadmap
 
-## Active MVP — Project HyperSpeed
+## Active objective — Project HyperSpeed
 
-**This is the only active development objective.** Freeze feature expansion while optimizing the existing native, content-order text extraction path. Preserve all implemented behavior, diagnostics, tests, and resource/safety limits. Do not claim reading-order reconstruction, layout, tables, OCR, font recovery, or equivalent capabilities.
+**This is the only active development objective.** Project HyperSpeed is an ongoing performance-leadership program; the current implementation slice remains the existing native, content-order text extraction path. Its ambition is to compete for the fastest trustworthy PDF text extraction across qualified workload categories, including small, medium, and large documents and single-core and multicore execution where supported. This is an engineering objective, not an achieved claim.
 
-The performance goal is leadership only within independently verified support and output-equivalence boundaries. It is an ambition, not an achieved result.
+Freeze feature expansion while optimizing this path. Preserve all implemented behavior, diagnostics, tests, and resource/safety limits. Do not claim reading-order reconstruction, layout, tables, OCR, font recovery, or equivalent capabilities.
+
+H00–H14 are the initial experiment docket, not a completion condition or ceiling. Continue profiling, benchmarking, and testing architectural alternatives after H14. Do not stop because one milestone, speedup, test count, or competitor comparison has been reached. Every performance comparison remains bounded by independently verified support, equivalent output, equal resource budgets, and complete failure accounting. Report categories separately; do not invent a single aggregate winner before its workload weights are justified.
 
 ### Baseline and execution
 
@@ -12,9 +14,10 @@ The performance goal is leadership only within independently verified support an
 - [x] Preserve the starting CLI output bytes for all five confidential local PDFs and collect three in-memory benchmark runs per PDF. These are private regression baselines, not independent gold or public performance evidence.
 - [x] Establish coarse opt-in stage costs and identify the first repeatable hotspot. Record unavailable hardware counters and profiling limitations; do not guess at a hotspot.
 - [x] Add deterministic public workloads for tiny/simple text, fixed-width Type0, sparse/dense CMaps, shared/multiple fonts, compressed/uncompressed streams, repeated Forms, large page counts, and bounded rejection. The rejection fixture is correctness-checked, not included in successful-extraction timings. Held-out generated combinations remain open.
-- [x] Attribute and remove two measured sources of repeated work while preserving behavior and safety: per-show decoded-text buffers and repeated font-decoder loads across pages sharing an indirect resource dictionary.
+- [x] Attribute and remove two measured sources of repeated work while preserving behavior and safety: per-show decoded-text buffers and repeated font-decoder compilation across pages sharing an indirect resource dictionary or referencing one font through distinct indirect resource dictionaries.
 - [x] Complete the first measured, isolated optimization: reuse one document-local decoded-text scratch buffer across text-show operands. Exact-output and repeated-operator evidence is recorded in `docs/BENCHMARKS.md`; continue with the next hotspot only after the remaining workload matrix is established.
-- [x] Complete a second isolated optimization: retain matching page-resource font decoders across pages, compare indirect resource references by object number and generation, and drop unrelated prior-page/Form entries at page boundaries. Exact-output, scope-isolation, and paired multi-page evidence is recorded in `docs/BENCHMARKS.md`.
+- [x] Implement the second isolated optimization: retain scoped name bindings separately from a document-local decoder store keyed by resolved font identity, compare indirect resource references by object number and generation, and drop unrelated prior-page/Form bindings at page boundaries. Stable decoder slots protect saved parent-Form handles; the combined font-size check is overflow-safe and runs only when compiling a new decoder.
+- [ ] Close the H01 small-workload non-regression gate before declaring the cache optimization accepted. The distinct-resource 128-page workload has a repeatable gain, but current paired runs show small losses on fragmented and long-literal workloads; see `docs/BENCHMARKS.md`.
 - [x] Complete H02: borrow closed, escape-free literal spans while retaining the existing decoder path for escaped literals and hex strings. Exact output, scratch-path, allocation, and paired workload evidence is recorded in `docs/BENCHMARKS.md`.
 - [x] Complete H03: borrow stable main-file bytes for unfiltered content streams while retaining the PDF decoder for filtered streams and non-main sources. Preserve stream-size and cumulative-content limits; exact-output, private-regression, allocation, and paired-workload evidence is recorded in `docs/BENCHMARKS.md`.
 - [ ] Evaluate the supported Windows compiler/CPU configurations and available single-core/multicore paths only where measurements justify the work.

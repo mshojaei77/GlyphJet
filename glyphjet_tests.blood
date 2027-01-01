@@ -25,6 +25,20 @@ priv fn test_pdf_stream(content: [u8], entries: str) -> Vec<u8> {
     out.view_of().to_vec()
 }
 
+priv fn test_pdf_stream_bytes(content: [u8], entries: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"<< /Length ")
+    append_test_number(mut out, content.len(), 0u64)
+    if entries.len() > 0 {
+        out.push_byte(' ')
+        out.push_bytes(entries)
+    }
+    out.push_bytes(b" >>\nstream\n")
+    out.push_bytes(content)
+    out.push_bytes(b"\nendstream")
+    out.view_of().to_vec()
+}
+
 priv fn test_pdf(objects: Vec<Vec<u8>>) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     let offsets: Vec<u64> = []
@@ -366,6 +380,68 @@ priv fn two_page_type0_distinct_resources_pdf() -> Vec<u8> {
     test_pdf(objects)
 }
 
+priv fn many_page_type0_distinct_resources_shared_font_pdf(page_count: u64) -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 0 /Kids [] >>".to_vec())
+
+    let cmap_id = objects.len() + 1u64
+    objects.push(test_pdf_stream(
+        b"1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <0645> endbfchar",
+        "",
+    ))
+    let cid_id = objects.len() + 1u64
+    objects.push(
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>".to_vec(),
+    )
+    let font_id = objects.len() + 1u64
+    let font = std.bytes.Bytes.new()
+    font.push_bytes(b"<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding /Identity-H /DescendantFonts [")
+    append_test_number(mut font, cid_id, 0u64)
+    font.push_bytes(b" 0 R] /ToUnicode ")
+    append_test_number(mut font, cmap_id, 0u64)
+    font.push_bytes(b" 0 R >>")
+    objects.push(font.view_of().to_vec())
+    let content_id = objects.len() + 1u64
+    objects.push(test_pdf_stream(b"BT /F1 12 Tf <0001> Tj ET", ""))
+
+    let resource_ids: Vec<u64> = []
+    for _ in 0..page_count {
+        let resource_id = objects.len() + 1u64
+        let resources = std.bytes.Bytes.new()
+        resources.push_bytes(b"<< /Font << /F1 ")
+        append_test_number(mut resources, font_id, 0u64)
+        resources.push_bytes(b" 0 R >> >>")
+        objects.push(resources.view_of().to_vec())
+        resource_ids.push(resource_id)
+    }
+
+    let page_ids: Vec<u64> = []
+    for resource_id in resource_ids {
+        let page_id = objects.len() + 1u64
+        let page = std.bytes.Bytes.new()
+        page.push_bytes(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources ")
+        append_test_number(mut page, resource_id, 0u64)
+        page.push_bytes(b" 0 R /Contents ")
+        append_test_number(mut page, content_id, 0u64)
+        page.push_bytes(b" 0 R >>")
+        objects.push(page.view_of().to_vec())
+        page_ids.push(page_id)
+    }
+
+    let pages = std.bytes.Bytes.new()
+    pages.push_bytes(b"<< /Type /Pages /Count ")
+    append_test_number(mut pages, page_count, 0u64)
+    pages.push_bytes(b" /Kids [")
+    for page_id in page_ids {
+        append_test_number(mut pages, page_id, 0u64)
+        pages.push_bytes(b" 0 R ")
+    }
+    pages.push_bytes(b"] >>")
+    objects[1] = pages.view_of().to_vec()
+    test_pdf(objects)
+}
+
 priv fn two_page_type0_direct_resources_pdf() -> Vec<u8> {
     let objects: Vec<Vec<u8>> = []
     objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
@@ -455,6 +531,137 @@ priv fn two_page_type0_many_form_resources_pdf(forms_per_page: u64) -> Vec<u8> {
     append_test_number(mut pages, page_ids[0], 0u64)
     pages.push_bytes(b" 0 R ")
     append_test_number(mut pages, page_ids[1], 0u64)
+    pages.push_bytes(b" 0 R] >>")
+    objects[1] = pages.view_of().to_vec()
+    test_pdf(objects)
+}
+
+priv fn two_page_type0_form_prunes_saved_parent_font_pdf() -> Vec<u8> {
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 0 /Kids [] >>".to_vec())
+    let cid_id = objects.len() + 1u64
+    objects.push(
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>".to_vec(),
+    )
+
+    let font_destinations = [
+        b"<0041>",
+        b"<0042>",
+        b"<0043>",
+        b"<0044>",
+        b"<0045>",
+        b"<0046>",
+        b"<0047>",
+        b"<0048>",
+    ]
+    let font_ids: Vec<u64> = []
+    for i in 0..font_destinations.len() {
+        let cmap = std.bytes.Bytes.new()
+        cmap.push_bytes(
+            b"1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> ",
+        )
+        cmap.push_bytes(font_destinations[i])
+        cmap.push_bytes(b" endbfchar")
+        let cmap_id = objects.len() + 1u64
+        objects.push(test_pdf_stream(cmap.view_of(), ""))
+
+        let font_id = objects.len() + 1u64
+        let font = std.bytes.Bytes.new()
+        font.push_bytes(
+            b"<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding /Identity-H /DescendantFonts [",
+        )
+        append_test_number(mut font, cid_id, 0u64)
+        font.push_bytes(b" 0 R] /ToUnicode ")
+        append_test_number(mut font, cmap_id, 0u64)
+        font.push_bytes(b" 0 R >>")
+        objects.push(font.view_of().to_vec())
+        font_ids.push(font_id)
+    }
+
+    let page1_content_id = objects.len() + 1u64
+    objects.push(test_pdf_stream(
+        b"BT /F1 12 Tf <0001> Tj ET /Fm0 Do BT /F2 12 Tf <0001> Tj ET",
+        "",
+    ))
+    let page2_content_id = objects.len() + 1u64
+    objects.push(test_pdf_stream(
+        b"BT /F2 12 Tf ET /Fm1 Do BT <0001> Tj ET",
+        "",
+    ))
+
+    let form0_id = objects.len() + 1u64
+    let form0_content = std.bytes.Bytes.new()
+    form0_content.push_bytes(b"BT ")
+    let form0_resources = std.bytes.Bytes.new()
+    form0_resources.push_bytes(
+        b"/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << ",
+    )
+    for i in 0..5u64 {
+        form0_content.push_bytes(b"/F")
+        append_test_number(mut form0_content, i + 1u64, 0u64)
+        form0_content.push_bytes(b" 12 Tf <0001> Tj ")
+        form0_resources.push_bytes(b"/F")
+        append_test_number(mut form0_resources, i + 1u64, 0u64)
+        form0_resources.push_byte(' ')
+        append_test_number(mut form0_resources, font_ids[i + 1u64], 0u64)
+        form0_resources.push_bytes(b" 0 R ")
+    }
+    form0_content.push_bytes(b"ET")
+    form0_resources.push_bytes(b">> >>")
+    objects.push(test_pdf_stream_bytes(
+        form0_content.view_of(),
+        form0_resources.view_of(),
+    ))
+
+    let form1_id = objects.len() + 1u64
+    let form1_resources = std.bytes.Bytes.new()
+    form1_resources.push_bytes(
+        b"/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << /F1 ",
+    )
+    append_test_number(mut form1_resources, font_ids[7u64], 0u64)
+    form1_resources.push_bytes(b" 0 R >> >>")
+    objects.push(test_pdf_stream_bytes(
+        b"BT /F1 12 Tf <0001> Tj ET",
+        form1_resources.view_of(),
+    ))
+
+    let page_resources_id = objects.len() + 1u64
+    let page_resources = std.bytes.Bytes.new()
+    page_resources.push_bytes(b"<< /Font << /F1 ")
+    append_test_number(mut page_resources, font_ids[0u64], 0u64)
+    page_resources.push_bytes(b" 0 R /F2 ")
+    append_test_number(mut page_resources, font_ids[6u64], 0u64)
+    page_resources.push_bytes(b" 0 R >> /XObject << /Fm0 ")
+    append_test_number(mut page_resources, form0_id, 0u64)
+    page_resources.push_bytes(b" 0 R /Fm1 ")
+    append_test_number(mut page_resources, form1_id, 0u64)
+    page_resources.push_bytes(b" 0 R >> >>")
+    objects.push(page_resources.view_of().to_vec())
+
+    let page1_id = objects.len() + 1u64
+    let page1 = std.bytes.Bytes.new()
+    page1.push_bytes(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources ")
+    append_test_number(mut page1, page_resources_id, 0u64)
+    page1.push_bytes(b" 0 R /Contents ")
+    append_test_number(mut page1, page1_content_id, 0u64)
+    page1.push_bytes(b" 0 R >>")
+    objects.push(page1.view_of().to_vec())
+
+    let page2_id = objects.len() + 1u64
+    let page2 = std.bytes.Bytes.new()
+    page2.push_bytes(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources ")
+    append_test_number(mut page2, page_resources_id, 0u64)
+    page2.push_bytes(b" 0 R /Contents ")
+    append_test_number(mut page2, page2_content_id, 0u64)
+    page2.push_bytes(b" 0 R >>")
+    objects.push(page2.view_of().to_vec())
+
+    let pages = std.bytes.Bytes.new()
+    pages.push_bytes(b"<< /Type /Pages /Count 2 /Kids [")
+    append_test_number(mut pages, page1_id, 0u64)
+    pages.push_bytes(b" 0 R ")
+    append_test_number(mut pages, page2_id, 0u64)
     pages.push_bytes(b" 0 R] >>")
     objects[1] = pages.view_of().to_vec()
     test_pdf(objects)
@@ -711,6 +918,46 @@ test "does not reuse a cached decoder across distinct page resource dictionaries
     assert stages.font_loads == 2u64
 }
 
+test "reuses a compiled font across distinct page resource dictionaries" {
+    let page_count = 128u64
+    let pdf = many_page_type0_distinct_resources_shared_font_pdf(page_count)
+    let expected = std.bytes.Bytes.new()
+    for _ in 0..page_count {
+        expected.push_bytes(b"\xD9\x85\n\x0c")
+    }
+    let text = extract_text(pdf.view_of())?
+    let (profiled, stages) = extract_text_profiled(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), expected.view_of())
+    assert std.bytes.eq(profiled.view_of(), expected.view_of())
+    assert stages.page_count == page_count
+    assert stages.font_loads == 1u64
+}
+
+test "bounds combined font decoder weight without overflowing" {
+    assert checked_font_decoder_weight(MAX_FONT_CACHE_BYTES, 0u64)?
+        == MAX_FONT_CACHE_BYTES
+    assert checked_font_decoder_weight(MAX_FONT_CACHE_BYTES - 1u64, 1u64)?
+        == MAX_FONT_CACHE_BYTES
+
+    let over_map_limit = try {
+        let _ = checked_font_decoder_weight(MAX_FONT_CACHE_BYTES + 1u64, 0u64)?
+        false
+    } catch {
+        Error.ContentWorkLimit => true,
+        e => fail e,
+    }
+    assert over_map_limit
+
+    let over_combined_limit = try {
+        let _ = checked_font_decoder_weight(MAX_FONT_CACHE_BYTES, 1u64)?
+        false
+    } catch {
+        Error.ContentWorkLimit => true,
+        e => fail e,
+    }
+    assert over_combined_limit
+}
+
 test "does not reuse a cached decoder across distinct direct page resources" {
     let pdf = two_page_type0_direct_resources_pdf()
     let expected = b"\xD9\x85\n\x0c\xD8\xA8\n\x0c"
@@ -734,6 +981,17 @@ test "drops prior-page Form font entries before the bounded cache fills" {
     expected.push_bytes(page_gold.view_of())
     let text = extract_text(pdf.view_of())?
     assert std.bytes.eq(text.view_of(), expected.view_of())
+}
+
+test "preserves a parent font handle when Form cache pruning removes stale decoders" {
+    let pdf = two_page_type0_form_prunes_saved_parent_font_pdf()
+    let expected = b"ABCDEFG\n\x0cHG\n\x0c"
+    let text = extract_text(pdf.view_of())?
+    let (profiled, stages) = extract_text_profiled(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), expected)
+    assert std.bytes.eq(profiled.view_of(), expected)
+    assert stages.page_count == 2u64
+    assert stages.font_loads == 8u64
 }
 
 test "decodes Type0 text with a non-identity embedded Encoding CMap" {

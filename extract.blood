@@ -7,6 +7,7 @@ const MAX_EXTRACTED_TEXT: u64 = 268_435_456u64
 const MAX_FONT_CACHE_ENTRIES: u64 = 256u64
 const MAX_FONT_CACHE_BYTES: u64 = 67_108_864u64
 const MAX_FONT_NAME_BYTES: u64 = 4_096u64
+const INLINE_FONT_STORE_ENTRIES: u64 = 4u64
 const PROFILE_TOTAL_NS: u64 = 0u64
 const PROFILE_PARSE_DOC_NS: u64 = 1u64
 const PROFILE_PAGE_COLLECTION_NS: u64 = 2u64
@@ -66,9 +67,15 @@ priv enum XObjectKind {
     Form { id: pdf.ObjId, resources_id: Option<pdf.ObjId> },
 }
 
-priv struct FontCacheEntry {
+priv struct FontBindingEntry {
     name: Vec<u8>,
     resources_id: Option<pdf.ObjId>,
+    decoder_index: u64,
+    weight: u64,
+}
+
+priv struct FontDecoderEntry {
+    font_id: pdf.ObjId,
     decoder: FontDecoder,
     weight: u64,
 }
@@ -98,8 +105,13 @@ pub struct ExtractionProfile {
 }
 
 priv struct ExtractionState {
-    font_cache: Vec<FontCacheEntry>,
-    font_cache_bytes: u64,
+    font_bindings: Vec<FontBindingEntry>,
+    font_binding_bytes: u64,
+    font_store_inline: [Option<FontDecoderEntry>; 4],
+    font_store_inline_len: u64,
+    font_store: Vec<Option<FontDecoderEntry>>,
+    font_store_entries: u64,
+    font_store_bytes: u64,
     active_font: Option<u64>,
     form_stack: Vec<pdf.ObjId>,
     content_work: u64,
@@ -118,8 +130,13 @@ priv fn ExtractionState.new(max_content_bytes: u64, profile_enabled: bool) -> Ex
         }
     }
     ExtractionState {
-        font_cache: [],
-        font_cache_bytes: 0u64,
+        font_bindings: [],
+        font_binding_bytes: 0u64,
+        font_store_inline: [.None, .None, .None, .None],
+        font_store_inline_len: 0u64,
+        font_store: [],
+        font_store_entries: 0u64,
+        font_store_bytes: 0u64,
         active_font: .None,
         form_stack: [],
         content_work: 0u64,
@@ -358,36 +375,85 @@ priv fn same_resource_scope(
     }
 }
 
-priv fn retain_page_font_cache(
+priv fn retain_page_font_bindings(
     mut state: ExtractionState,
     doc: pdf.Doc,
     resources_id: Option<pdf.ObjId>,
 ) {
-    let original_len = state.font_cache.len()
+    let original_len = state.font_bindings.len()
     let retained_len: u64 = 0u64
     let retained_bytes: u64 = 0u64
     for i in 0..original_len {
         if resources_id is .Some(_)
-            && same_resource_scope(doc, state.font_cache[i].resources_id, resources_id) {
+            && same_resource_scope(doc, state.font_bindings[i].resources_id, resources_id) {
             if i != retained_len {
-                state.font_cache.swap(i, retained_len)
+                state.font_bindings.swap(i, retained_len)
             }
-            retained_bytes += state.font_cache[retained_len].weight
+            retained_bytes += state.font_bindings[retained_len].weight
             retained_len += 1u64
         }
     }
-    state.font_cache.truncate(retained_len)
-    state.font_cache_bytes = retained_bytes
+    state.font_bindings.truncate(retained_len)
+    state.font_binding_bytes = retained_bytes
     state.active_font = .None
 }
 
-priv fn load_font_decoder(
+priv fn clear_font_caches(mut state: ExtractionState) {
+    state.font_bindings.clear()
+    state.font_binding_bytes = 0u64
+    for i in 0..INLINE_FONT_STORE_ENTRIES {
+        state.font_store_inline[i] = .None
+    }
+    state.font_store_inline_len = 0u64
+    state.font_store.clear()
+    state.font_store_entries = 0u64
+    state.font_store_bytes = 0u64
+    state.active_font = .None
+}
+
+priv fn prune_unbound_font_decoders(mut state: ExtractionState) {
+    for i in 0..state.font_store_inline_len {
+        if state.font_store_inline[i] is .Some(entry) {
+            let inline_is_bound = for binding_index in 0..state.font_bindings.len() {
+                if state.font_bindings[binding_index].decoder_index == i {
+                    break true
+                }
+            } else { false }
+            if !inline_is_bound {
+                state.font_store_bytes -= entry.weight
+                state.font_store_inline[i] = .None
+                state.font_store_entries -= 1u64
+            }
+        }
+    }
+    while state.font_store_inline_len > 0u64
+        && state.font_store_inline[state.font_store_inline_len - 1u64] is .None {
+        state.font_store_inline_len -= 1u64
+    }
+
+    for i in 0..state.font_store.len() {
+        let .Some(entry) = state.font_store[i] else { continue }
+        let bound = for binding_index in 0..state.font_bindings.len() {
+            if state.font_bindings[binding_index].decoder_index
+                == i + INLINE_FONT_STORE_ENTRIES {
+                break true
+            }
+        } else { false }
+        if !bound {
+            state.font_store_bytes -= entry.weight
+            state.font_store[i] = .None
+            state.font_store_entries -= 1u64
+        }
+    }
+}
+
+priv fn resolve_font_object(
     data: [u8],
     mut doc: pdf.Doc,
     resources_id: Option<pdf.ObjId>,
     font_name: [u8],
     name_offset: u64,
-) -> FontDecoder fails { pdf.Error, cmap.Error, Error } {
+) -> pdf.ObjId fails { pdf.Error, Error } {
     let .Some(resources_ref) = resources_id else {
         fail .UnsupportedContent { offset: name_offset }
     }
@@ -407,7 +473,15 @@ priv fn load_font_decoder(
     let .Some(font_ref) = font_ref_opt else {
         fail .UnsupportedContent { offset: name_offset }
     }
-    let font = pdf.resolve_obj(data, mut doc, font_ref)?
+    pdf.resolve_obj(data, mut doc, font_ref)?
+}
+
+priv fn load_font_decoder(
+    data: [u8],
+    mut doc: pdf.Doc,
+    font: pdf.ObjId,
+    name_offset: u64,
+) -> FontDecoder fails { pdf.Error, cmap.Error, Error } {
     let subtype_opt = {
         let os = doc.objstm_pool.view_of()
         pdf.dict_get(data, doc.arena, os, font, "Subtype")
@@ -492,6 +566,18 @@ priv fn load_font_decoder(
     )?
     let map = cmap.parse_unicode(decoded.view_of())?
     FontDecoder { map: .Some(map), cid_map, requires_map: is_type0 }
+}
+
+@inline(never)
+priv fn checked_font_decoder_weight(
+    map_weight: u64,
+    cid_weight: u64,
+) -> u64 fails { Error } {
+    if map_weight > MAX_FONT_CACHE_BYTES
+        || cid_weight > MAX_FONT_CACHE_BYTES - map_weight {
+        fail .ContentWorkLimit
+    }
+    map_weight + cid_weight
 }
 
 priv fn decode_text_string(data: [u8], token: TextToken, mut out: std.bytes.Bytes) fails { Error } {
@@ -708,7 +794,7 @@ priv fn append_mapped_bytes(
 priv fn append_text_token(
     data: [u8],
     token: TextToken,
-    decoder: FontDecoder,
+    decoder: view FontDecoder,
     mut decoded: std.bytes.Bytes,
     mut out: std.bytes.Bytes,
 ) fails { pdf.Error, cmap.Error, Error } {
@@ -734,6 +820,24 @@ priv fn append_text_token(
             append_ascii_bytes(raw, mut out)?
         },
     }
+}
+
+priv fn font_decoder_at(
+    state: view ExtractionState,
+    decoder_index: u64,
+) -> view FontDecoder from { state } fails { Error } {
+    if decoder_index < INLINE_FONT_STORE_ENTRIES {
+        let slot: view Option<FontDecoderEntry> = state.font_store_inline[decoder_index]
+        let .Some(entry) = slot else {
+            fail .ContentWorkLimit
+        }
+        return entry.decoder
+    }
+    let store_index = decoder_index - INLINE_FONT_STORE_ENTRIES
+    if store_index >= state.font_store.len() { fail .ContentWorkLimit }
+    let slot: view Option<FontDecoderEntry> = state.font_store[store_index]
+    let .Some(entry) = slot else { fail .ContentWorkLimit }
+    entry.decoder
 }
 
 priv fn extract_content_bytes(
@@ -821,7 +925,7 @@ priv fn extract_content_bytes(
                         append_text_token(
                             stream,
                             show,
-                            state.font_cache[index].decoder,
+                            font_decoder_at(state, index)?,
                             mut text_scratch,
                             mut out,
                         )?
@@ -845,7 +949,7 @@ priv fn extract_content_bytes(
                         append_text_token(
                             stream,
                             show,
-                            state.font_cache[index].decoder,
+                            font_decoder_at(state, index)?,
                             mut text_scratch,
                             mut out,
                         )?
@@ -867,10 +971,17 @@ priv fn extract_content_bytes(
                         fail .ContentWorkLimit
                     }
                     let cached: Option<u64> = .None
-                    for i in 0..state.font_cache.len() {
-                        if same_resource_scope(doc, state.font_cache[i].resources_id, resources_id)
-                            && decoded_name_eq(stream, font_name, state.font_cache[i].name.view_of()) {
-                            cached = .Some(i)
+                    for i in 0..state.font_bindings.len() {
+                        if same_resource_scope(
+                            doc,
+                            state.font_bindings[i].resources_id,
+                            resources_id,
+                        ) && decoded_name_eq(
+                            stream,
+                            font_name,
+                            state.font_bindings[i].name.view_of(),
+                        ) {
+                            cached = .Some(state.font_bindings[i].decoder_index)
                             break
                         }
                     }
@@ -879,48 +990,160 @@ priv fn extract_content_bytes(
                     } else {
                         let key = decoded_name(stream, font_name)
                         let font_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
-                        let decoder = load_font_decoder(
+                        let font_id = resolve_font_object(
                             data,
                             mut doc,
                             resources_id,
                             key.view_of(),
                             font_name.start,
                         )?
+                        let decoder_index: Option<u64> = .None
+                        for i in 0..state.font_store_inline_len {
+                            if state.font_store_inline[i] is .Some(entry)
+                                && entry.font_id == font_id {
+                                decoder_index = .Some(i)
+                                break
+                            }
+                        }
+                        if decoder_index is .None {
+                            for i in 0..state.font_store.len() {
+                                if state.font_store[i] is .Some(entry)
+                                    && entry.font_id == font_id {
+                                    decoder_index = .Some(i + INLINE_FONT_STORE_ENTRIES)
+                                    break
+                                }
+                            }
+                        }
+                        let compiled: Option<FontDecoder> = .None
+                        let weight = match decoder_index {
+                            .Some(index) => {
+                                if index < INLINE_FONT_STORE_ENTRIES {
+                                    let .Some(entry) = state.font_store_inline[index] else {
+                                        fail .ContentWorkLimit
+                                    }
+                                    entry.weight
+                                } else {
+                                    let .Some(entry) = state.font_store[
+                                        index - INLINE_FONT_STORE_ENTRIES
+                                    ] else {
+                                        fail .ContentWorkLimit
+                                    }
+                                    entry.weight
+                                }
+                            },
+                            .None => {
+                                let decoder = load_font_decoder(
+                                    data,
+                                    mut doc,
+                                    font_id,
+                                    font_name.start,
+                                )?
+                                let weight = match decoder.map {
+                                    .Some(map) => map.storage_bytes(),
+                                    .None => 0u64,
+                                }
+                                let cid_weight = match decoder.cid_map {
+                                    .Some(map) => map.storage_bytes(),
+                                    .None => 0u64,
+                                }
+                                let weight = checked_font_decoder_weight(weight, cid_weight)?
+                                compiled = .Some(decoder)
+                                weight
+                            },
+                        }
+                        if state.font_bindings.len() >= MAX_FONT_CACHE_ENTRIES
+                            || weight > MAX_FONT_CACHE_BYTES - state.font_binding_bytes {
+                            if form_depth > 0u64 { fail .ContentWorkLimit }
+                            clear_font_caches(mut state)
+                            decoder_index = .None
+                            if compiled is .None {
+                                let decoder = load_font_decoder(
+                                    data,
+                                    mut doc,
+                                    font_id,
+                                    font_name.start,
+                                )?
+                                compiled = .Some(decoder)
+                            }
+                        }
+                        if decoder_index is .None {
+                            prune_unbound_font_decoders(mut state)
+                            if state.font_store_entries >= MAX_FONT_CACHE_ENTRIES
+                                || weight > MAX_FONT_CACHE_BYTES - state.font_store_bytes {
+                                if form_depth > 0u64 { fail .ContentWorkLimit }
+                                clear_font_caches(mut state)
+                                if compiled is .None {
+                                    let decoder = load_font_decoder(
+                                        data,
+                                        mut doc,
+                                        font_id,
+                                        font_name.start,
+                                    )?
+                                    compiled = .Some(decoder)
+                                }
+                            }
+                            let compiled_here = compiled is .Some
+                            let .Some(decoder) = compiled else { fail .ContentWorkLimit }
+                            let inline_index: Option<u64> = .None
+                            for i in 0..state.font_store_inline_len {
+                                if state.font_store_inline[i] is .None {
+                                    inline_index = .Some(i)
+                                    break
+                                }
+                            }
+                            let next_index = if inline_index is .Some(index) {
+                                state.font_store_inline[index] = .Some(
+                                    FontDecoderEntry { font_id, decoder, weight },
+                                )
+                                index
+                            } else if state.font_store_inline_len < INLINE_FONT_STORE_ENTRIES {
+                                let index = state.font_store_inline_len
+                                state.font_store_inline[index] = .Some(
+                                    FontDecoderEntry { font_id, decoder, weight },
+                                )
+                                state.font_store_inline_len += 1u64
+                                index
+                            } else {
+                                let reusable_index: Option<u64> = .None
+                                for i in 0..state.font_store.len() {
+                                    if state.font_store[i] is .None {
+                                        reusable_index = .Some(i)
+                                        break
+                                    }
+                                }
+                                if reusable_index is .Some(index) {
+                                    state.font_store[index] = .Some(
+                                        FontDecoderEntry { font_id, decoder, weight },
+                                    )
+                                    index + INLINE_FONT_STORE_ENTRIES
+                                } else {
+                                    let index = state.font_store.len()
+                                    state.font_store.push(.Some(
+                                        FontDecoderEntry { font_id, decoder, weight },
+                                    ))
+                                    index + INLINE_FONT_STORE_ENTRIES
+                                }
+                            }
+                            decoder_index = .Some(next_index)
+                            state.font_store_entries += 1u64
+                            state.font_store_bytes += weight
+                            if compiled_here && state.profile_enabled {
+                                state.profile_values[PROFILE_FONT_LOADS] += 1u64
+                            }
+                        }
+                        let .Some(decoder_index) = decoder_index else { fail .ContentWorkLimit }
+                        state.font_bindings.push(FontBindingEntry {
+                            name: key,
+                            resources_id,
+                            decoder_index,
+                            weight,
+                        })
+                        state.font_binding_bytes += weight
+                        state.active_font = .Some(decoder_index)
                         if state.profile_enabled {
                             state.profile_values[PROFILE_FONT_LOAD_NS] +=
                                 std.perf.now_ns() - font_start
-                            state.profile_values[PROFILE_FONT_LOADS] += 1u64
                         }
-                        let weight = match decoder.map {
-                            .Some(map) => map.storage_bytes(),
-                            .None => 0u64,
-                        }
-                        let cid_weight = match decoder.cid_map {
-                            .Some(map) => map.storage_bytes(),
-                            .None => 0u64,
-                        }
-                        if weight > MAX_FONT_CACHE_BYTES {
-                            fail .ContentWorkLimit
-                        }
-                        if cid_weight > MAX_FONT_CACHE_BYTES - weight {
-                            fail .ContentWorkLimit
-                        }
-                        let weight = weight + cid_weight
-                        if state.font_cache.len() >= MAX_FONT_CACHE_ENTRIES
-                            || weight > MAX_FONT_CACHE_BYTES - state.font_cache_bytes {
-                            if form_depth > 0u64 { fail .ContentWorkLimit }
-                            state.font_cache.clear()
-                            state.font_cache_bytes = 0u64
-                            state.active_font = .None
-                        }
-                        state.font_cache.push(FontCacheEntry {
-                            name: key,
-                            resources_id,
-                            decoder,
-                            weight,
-                        })
-                        state.font_cache_bytes += weight
-                        state.active_font = .Some(state.font_cache.len() - 1u64)
                     }
                 }
                 pending_font = .None
@@ -1114,7 +1337,7 @@ priv fn extract_text_with_content_limit(
         let page_id = pdf.get_obj(data, mut doc, page.obj_num)?
         let os = doc.objstm_pool.view_of()
         let resources_id = page.inh_resources
-        retain_page_font_cache(mut state, doc, resources_id)
+        retain_page_font_bindings(mut state, doc, resources_id)
         if pdf.dict_get(data, doc.arena, os, page_id, "Contents") is .Some(contents_id) {
             let resolved = pdf.resolve_obj(data, mut doc, contents_id)?
             match pdf.arena_get(doc.arena, resolved) {
@@ -1183,7 +1406,7 @@ pub fn extract_text_profiled(data: [u8]) -> (std.bytes.Bytes, ExtractionProfile)
         }
         state.profile_values[PROFILE_PAGE_OBJECT_RESOLUTION_NS] +=
             std.perf.now_ns() - page_start
-        retain_page_font_cache(mut state, doc, resources_id)
+        retain_page_font_bindings(mut state, doc, resources_id)
         if resolved_contents is .Some(resolved) {
             match pdf.arena_get(doc.arena, resolved) {
                 .Stream { .. } => extract_content_object(

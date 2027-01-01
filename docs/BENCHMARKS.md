@@ -2,6 +2,12 @@
 
 The native smoke driver has produced synthetic timings, and a partial exact-output pypdf comparison now covers 11 generated workloads. No independent real-corpus gold or competitive leaderboard exists yet. All targets are goals, not predictions.
 
+## Competitive objective
+
+The ambition is to compete for the fastest trustworthy PDF text extraction across qualified workload categories, not to optimize one synthetic case or stop at H14. The current contract is narrower than full layout extraction, so every result must name the exact output contract and support boundary. Correctness, coverage, and bounded failure behavior qualify a timing; missing or unsupported output is not a speed win.
+
+Report small, medium, and large documents separately, along with cold-process and in-memory extraction, single-core and matched multicore execution, pages/s, input and decoded MB/s, allocations, and peak memory where measured. Keep latency percentiles and failure/coverage counts beside throughput. Do not collapse these into one weighted score until representative workloads and weights are justified. Continue searching for algorithmic and architectural opportunities beyond the initial H-series docket.
+
 ## Workloads
 
 Separate metadata, raw content-order text, logical text, positioned text, layout, tables, Markdown and batch ingestion. Compare only equivalent outputs and supported input features. Native API, binding overhead and CLI startup are separate measurements. Cache hits never count as extraction speed.
@@ -67,6 +73,16 @@ At page boundaries, the extractor keeps cache entries for a matching page resour
 For the generated 128-page fixture with one shared indirect resource dictionary and one Type0 font, the scratch-buffer build before this change was compared with the cache-reuse build in 20 interleaved release-process pairs. Every process matched the independent 512-byte gold. The median of the 20 process-level median latencies was 144.061 μs for the baseline and 93.433 μs for the candidate. Separately, the median of the 20 paired baseline/candidate latency ratios was 1.516; this is not the ratio of the two reported latency medians. Median allocations changed from 1,961 to 183 and allocated heap from 328,032 B to 231,512 B. In 25 profiled samples per build, font loads changed from 128 to 1, with median font-load time from 47.0 μs to 0.7 μs.
 
 The other eight successful generated workloads were compared in five interleaved pairs each, also with an exact gold check in every process. Their paired median latency ratios ranged from 0.995 to 1.011, and allocation and heap counts were unchanged. This is evidence for the shared-resource multi-page case only; the small differences elsewhere are not treated as speedups or regressions. The bounded-rejection fixture was verified separately and has no timing claim.
+
+### Resolved-font reuse across distinct resource scopes (H01 extension)
+
+The font cache now separates resource-scope/name bindings from compiled decoders. A decoder is reused only when separate bindings resolve to the same document-local font object; the bindings remain scope-specific. Decoder slots are stable across pruning, including while a Form has saved its caller's active font. The cache stays bounded, and a regression test exercises stale Form-entry pruning before the parent resumes.
+
+The final safety-checked candidate (`aeb5f8659b809d814d2d02dbd88f1dc9a91f1948eacd7dda23a17d8a17f13f3b`) and H03 baseline (`6711230ad52da8e6e9a47b36bebb8cb27bab8d98d86ab1113c7710b3ff030832`, source `fb7bb1ec3242dc893369fe80824d7a6d605178b2`) were compared on Windows x64, build 26300, an Intel Core i7-13650HX, Blood 0.0.28, LLVM 23.1.7, and Python 3.11.0. The comparison used 20 interleaved release-process pairs for each of 13 successful generated workloads. Every baseline and candidate process checked its full output against independent gold: **520 exact-gold process checks**. On the distinct-resource target, the paired median baseline/candidate ratio was **1.433** (p10–p90: **1.376–1.559**); process-median latencies were **168.105 μs** and **116.997 μs**. Median allocations changed from **1,834 to 183**, and allocated heap from **325,071 B to 231,783 B**. In separate 25-sample profile runs, decoder loads changed from **128 to 1**, median font-load stage time from **46.5 μs to 7.3 μs**, and content-interpretation time from **76.6 μs to 36.4 μs**.
+
+Across the other 12 success workloads, paired median ratios ranged from **0.987 to 1.041**. A focused 50-pair rerun of fragmented literals, long literals, and the distinct-resource target again showed the tradeoff: ratios were **0.964** (9/50 pairs favored the candidate), **0.985** (18/50), and **1.416** (50/50), respectively. Every process in this focused rerun also matched independent gold. The H01 small-workload non-regression gate therefore remains open; this is not a broad speedup or leadership claim. An initial swap-compacting store was rejected after a nested-Form regression exposed a stale saved decoder index. Stable, non-moving slots fixed the issue, and the parent-Form regression passes. The decoder-size sum is checked with overflow-safe subtraction only when a decoder is compiled; a by-value per-show wrapper was rejected after it raised allocations from 55 to 567 on the large-pages fixture. An all-vector decoder store added one allocation (1,032 B) per extraction without a consistent timing gain, so the small inline slots were retained. The bounded-rejection fixture remains correctness-only.
+
+The machine-readable final paired results are in the ignored local ledgers `benchmarks/local/h01-final-20270101.json` and `benchmarks/local/h01-focused-final-20270101-50pairs.json`; generated PDFs and benchmark artifacts remain local and are not committed.
 
 ### Borrowed spans for plain literal operands
 

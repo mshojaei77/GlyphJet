@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from generate_workloads import make_workloads
@@ -24,6 +25,7 @@ class WorkloadGenerationTests(unittest.TestCase):
                 "compressed-content",
                 "repeated-forms",
                 "large-pages",
+                "shared-font-distinct-resources",
                 "bounded-rejection",
             },
         )
@@ -72,6 +74,12 @@ class WorkloadGenerationTests(unittest.TestCase):
         self.assertEqual(len(workloads["large-pages"][1].split(b"\n\x0c")) - 1, 128)
         self.assertEqual(len(workloads["repeated-forms"][1].split(b"\xd9\x85")) - 1, 128)
         self.assertEqual(workloads["large-pages"][0].count(b"/Resources 6 0 R"), 128)
+        shared_font, shared_gold = workloads["shared-font-distinct-resources"]
+        self.assertEqual(shared_font.count(b"/Font << /F1 5 0 R >>"), 128)
+        resource_ids = re.findall(rb"/Resources (\d+) 0 R", shared_font)
+        self.assertEqual(len(resource_ids), 128)
+        self.assertEqual(len(set(resource_ids)), 128)
+        self.assertEqual(shared_gold, ("\u0645\n\x0c" * 128).encode("utf-8"))
 
 
 if __name__ == "__main__":

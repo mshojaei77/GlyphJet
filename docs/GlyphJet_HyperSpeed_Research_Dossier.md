@@ -5,6 +5,8 @@
 **Active product scope:** performance-only native text-extraction MVP.  
 **Target:** `mshojaei77/GlyphJet`, Blood 0.0.28, Windows x64 development environment.
 
+**Program objective:** Pursue absolute performance leadership across correctness-qualified PDF text-extraction workloads, with balanced reporting by document size, execution mode, latency, throughput, memory, and coverage. H00–H14 are an initial research docket, not a ceiling or stopping rule. Continue profiling and testing new algorithms and architecture after H14; do not equate a milestone or one competitor win with completion. This objective does not authorize changing the current extraction contract or weakening its safety and correctness gates.
+
 ## Reading guide and evidence conventions
 
 This document contains the substantive findings, source identifiers, algorithm descriptions, code sketches, invariants, regression designs, and experiment order. External links are provenance references, **not required reading for implementing the proposed experiments**. The coding environment may be offline. Source locations are anchored to inspected commits; line numbers will drift on newer versions. Local pinned sources and the actual working tree take precedence over this snapshot.
@@ -418,7 +420,7 @@ No wraparound, no subtraction before checking the current counter, no `min` that
 
 # 6. Detailed optimization designs
 
-Each experiment is self-contained. All snippets in this section are **original pseudocode**, not verified Blood syntax. Keep a reference implementation or baseline binary for differential testing. The real local source is the authority. For each experiment: profile, implement the smallest equivalent specialization, run all gates, collect paired timing, accept/revert, and proceed to the next bottleneck.
+Each experiment is self-contained. All snippets in this section are **original pseudocode**, not verified Blood syntax. Keep a reference implementation or baseline binary for differential testing. The real local source is the authority. For each experiment: profile, implement the smallest equivalent specialization, run all gates, collect paired timing, accept/revert, and proceed to the next bottleneck. The H-series is an initial queue; after H14, resume the same evidence loop with newly discovered bottlenecks rather than treating the docket as the finish line.
 
 ## H00 — Make performance observable before changing behavior
 
@@ -936,7 +938,7 @@ This is a proposed plan, not a prompt or an instruction to start work in this co
 | Package | Dependencies | Concrete deliverable | Gate |
 |---|---|---|---|
 | H00 baseline | Local current HEAD and toolchain | Reproduced synthetic + five private baselines, public fixture families, stage counters | Full output gold/protected baselines, raw runs and source SHA |
-| H01 font cache | H00 | Preserve scoped binding, document-wide decoder reuse; bounded memory | Shared-font compile count falls; scope/error tests; no small-PDF regression |
+| H01 font cache | H00 | Preserve scoped binding, document-wide decoder reuse; bounded memory | Shared-font compile count falls; scope/error tests; no small-PDF regression. The implementation and target gain are verified, but the non-regression gate remains open (see `docs/BENCHMARKS.md`). |
 | H02 borrow/scratch | H00 | Unescaped literal borrow and reusable decoded scratch | Exact string/hex/error regressions; allocations measured |
 | H03 raw/filter path | H00, lifetimes | Stable raw borrowing, optional explicit Blood scratch adapter | Strict filter equivalence, recursive lifetime tests, physical decode/copy improvement |
 | H04 CMap compiler | H00 | Precedence compaction or upper bound, pooled decode, packed range key | Width/duplicate/malformed gold; compile and memory measurements |
@@ -949,7 +951,7 @@ This is a proposed plan, not a prompt or an instruction to start work in this co
 | H11 inflate | Profile proof | Native scratch and measured low-level improvement | Strict differential filter tests |
 | H12 speculative inflate | Huge-stream profile, H09/H11 | Experimental separate path, default serial until proven | Bounded speculation, checksum and exact bytes, throughput benefit |
 | H13 codegen | Stable kernels | CPU/build matrix and targeted machine-code changes | Verified portability and paired results |
-| H14 release/competition | All material accepted work | Reproducible public benchmark, clean native artifacts, honest scope | Coverage-qualified wins/losses and known limitations |
+| H14 release/competition checkpoint | All material accepted work | Reproducible public benchmark, clean native artifacts, honest scope | Coverage-qualified wins/losses and known limitations; opens continued post-H14 optimization |
 
 ### Practical optimization ledger
 
@@ -980,7 +982,7 @@ Update the ledger after each accepted/rejected experiment and before context com
 - Native release build and documented CPU compatibility, reproducible source and benchmark commands, no unverified global “fastest ever” assertion.
 - Deferred multilingual recovery/RTL/structure roadmap preserved for post-MVP. No premature new dependencies or architecture that blocks those future capabilities.
 
-The project can win a well-defined benchmark before it supports every PDF feature. It cannot earn a general-purpose fastest-parser title from an intentionally narrower workload without disclosing that scope. Performance-only MVP is a legitimate product milestone; correctness and coverage remain the qualification for the speed claim.
+The project can win a well-defined benchmark before it supports every PDF feature. It cannot earn a general-purpose fastest-parser title from an intentionally narrower workload without disclosing that scope. Performance-only MVP is a legitimate product milestone, not the end of the HyperSpeed program; correctness and coverage remain the qualification for every speed claim.
 
 # 11. Source index (offline provenance)
 

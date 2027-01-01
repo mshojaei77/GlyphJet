@@ -287,6 +287,30 @@ def _large_pages_workload(page_count: int) -> bytes:
     return _finish_pages(objects, page_ids)
 
 
+def _shared_font_distinct_resources_workload(page_count: int) -> bytes:
+    objects = _document_objects()
+    font_ids = _add_type0_fonts(objects, 1, 1, True)
+    content_id = len(objects) + 1
+    objects.append(_stream(b"BT /F1 12 Tf <0001> Tj ET"))
+
+    resource_ids = []
+    for _ in range(page_count):
+        resource_ids.append(len(objects) + 1)
+        objects.append(_font_resources(font_ids))
+
+    page_ids = []
+    for resources_id in resource_ids:
+        page_ids.append(len(objects) + 1)
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources "
+            + str(resources_id).encode("ascii")
+            + b" 0 R /Contents "
+            + str(content_id).encode("ascii")
+            + b" 0 R >>"
+        )
+    return _finish_pages(objects, page_ids)
+
+
 def make_workloads() -> dict[str, Workload]:
     sparse_codes = [1] * TYPE0_GLYPHS
     dense_codes = list(range(1, TYPE0_GLYPHS + 1))
@@ -351,6 +375,10 @@ def make_workloads() -> dict[str, Workload]:
         ),
         "large-pages": (
             _large_pages_workload(PAGE_COUNT),
+            _page_gold(PAGE_COUNT),
+        ),
+        "shared-font-distinct-resources": (
+            _shared_font_distinct_resources_workload(PAGE_COUNT),
             _page_gold(PAGE_COUNT),
         ),
         "bounded-rejection": (
