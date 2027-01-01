@@ -372,6 +372,52 @@ priv fn decode_text_string(data: [u8], token: TextToken, mut out: std.bytes.Byte
     }
 }
 
+priv fn validate_image_xobject(
+    data: [u8],
+    mut doc: pdf.Doc,
+    resources_id: Option<pdf.ObjId>,
+    name: [u8],
+    offset: u64,
+) fails { pdf.Error, Error } {
+    let .Some(resources_ref) = resources_id else {
+        fail .UnsupportedContent { offset }
+    }
+    let resources = pdf.resolve_obj(data, mut doc, resources_ref)?
+    let xobjects_ref = {
+        let os = doc.objstm_pool.view_of()
+        pdf.dict_get(data, doc.arena, os, resources, "XObject")
+    }
+    let .Some(xobjects_ref) = xobjects_ref else {
+        fail .UnsupportedContent { offset }
+    }
+    let xobjects = pdf.resolve_obj(data, mut doc, xobjects_ref)?
+    let xobject_ref = {
+        let os = doc.objstm_pool.view_of()
+        pdf.dict_get(data, doc.arena, os, xobjects, name)
+    }
+    let .Some(xobject_ref) = xobject_ref else {
+        fail .UnsupportedContent { offset }
+    }
+    let xobject = pdf.resolve_obj(data, mut doc, xobject_ref)?
+    let is_stream = match pdf.arena_get(doc.arena, xobject) {
+        .Stream { .. } => true,
+        _ => false,
+    }
+    if !is_stream { fail .UnsupportedContent { offset } }
+    let subtype = {
+        let os = doc.objstm_pool.view_of()
+        pdf.dict_get(data, doc.arena, os, xobject, "Subtype")
+    }
+    let .Some(subtype) = subtype else {
+        fail .UnsupportedContent { offset }
+    }
+    let is_image = {
+        let os = doc.objstm_pool.view_of()
+        pdf.obj_is_name(data, doc.arena, os, subtype, "Image")
+    }
+    if !is_image { fail .UnsupportedContent { offset } }
+}
+
 priv fn append_ascii_bytes(raw: [u8], mut out: std.bytes.Bytes) fails { pdf.Error, Error } {
     for b in raw {
         if out.len() >= MAX_EXTRACTED_TEXT {
@@ -468,6 +514,7 @@ priv fn extract_content_bytes(
     let pending_tj_array = false
     let pending: Option<TextToken> = .None
     let pending_font: Option<TextToken> = .None
+    let pending_xobject: Option<TextToken> = .None
     let array_strings: Vec<TextToken> = []
     while true {
         let token = next_text_token(mut scanner, stream)?
@@ -476,6 +523,10 @@ priv fn extract_content_bytes(
                 fail .UnsupportedContent { offset: token.start }
             }
             break
+        }
+        if !(token.kind is TextTokenKind.Name)
+            && !(token.kind is TextTokenKind.Word && text_token_is(stream, token, "Do")) {
+            pending_xobject = .None
         }
         if pending_tj_array
             && !(token.kind is TextTokenKind.Word && text_token_is(stream, token, "TJ")) {
@@ -506,6 +557,9 @@ priv fn extract_content_bytes(
         }
         if token.kind is TextTokenKind.Name && in_text {
             pending_font = .Some(token)
+            continue
+        } else if token.kind is TextTokenKind.Name {
+            pending_xobject = .Some(token)
             continue
         }
         if token.kind is TextTokenKind.Word {
@@ -593,7 +647,24 @@ priv fn extract_content_bytes(
                     }
                 }
                 pending_font = .None
-            } else if text_token_is(stream, token, "Do") || text_token_is(stream, token, "BI") {
+            } else if text_token_is(stream, token, "Do") {
+                if pending_xobject is .Some(xobject_name) {
+                    if xobject_name.end - xobject_name.start > MAX_FONT_NAME_BYTES {
+                        fail .ContentWorkLimit
+                    }
+                    let name = decoded_name(stream, xobject_name)
+                    validate_image_xobject(
+                        data,
+                        mut doc,
+                        resources_id,
+                        name.view_of(),
+                        token.start,
+                    )?
+                } else {
+                    fail .UnsupportedContent { offset: token.start }
+                }
+                pending_xobject = .None
+            } else if text_token_is(stream, token, "BI") {
                 fail .UnsupportedContent { offset: token.start }
             } else {
                 pending = .None

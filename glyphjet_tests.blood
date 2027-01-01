@@ -12,10 +12,74 @@ priv fn one_page_type0_encoding_cmap_pdf() -> Vec<u8> {
     b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 27 >>\nstream\nBT /F1 12 Tf <018001> Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding 8 0 R /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>\nendobj\n6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>\nendobj\n7 0 obj\n<< /Length 113 >>\nstream\n2 begincodespacerange <00> <7F> <8000> <80FF> endcodespacerange 2 beginbfchar <01> <0645> <8001> <0628> endbfchar\nendstream\nendobj\n8 0 obj\n<< /Length 109 >>\nstream\n2 begincodespacerange <00> <7F> <8000> <80FF> endcodespacerange 2 begincidchar <01> 300 <8001> 400 endcidchar\nendstream\nendobj\nxref\n0 9\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000318 00000 n \n0000000441 00000 n \n0000000596 00000 n \n0000000760 00000 n \ntrailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n920\n%%EOF\n".to_vec()
 }
 
+priv fn one_page_image_xobject_pdf() -> Vec<u8> {
+    b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Im0 6 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 47 >>\nstream\nq /Im0 Do Q BT /F1 12 Tf (Hello GlyphJet) Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n6 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\nX\nendstream\nendobj\nxref\n0 7\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000267 00000 n \n0000000364 00000 n \n0000000434 00000 n \ntrailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n578\n%%EOF\n".to_vec()
+}
+
 test "extracts ASCII text from a one-page PDF" {
     let pdf = one_page_ascii_pdf()
     let text = extract_text(pdf)?
     assert std.bytes.eq(text.view_of(), b"Hello GlyphJet\n\x0c")
+}
+
+test "continues text extraction after an image XObject invocation" {
+    let pdf = one_page_image_xobject_pdf()
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"Hello GlyphJet\n\x0c")
+}
+
+test "rejects a Form XObject rather than skipping its text" {
+    let pdf = one_page_image_xobject_pdf()
+    let subtype = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"/Subtype /Image")
+    assert subtype < pdf.len()
+    let replacement = b"/Subtype /Form "
+    for i in 0..replacement.len() {
+        pdf[subtype + i] = replacement[i]
+    }
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { .. } => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects an unresolved XObject name instead of omitting it" {
+    let pdf = one_page_image_xobject_pdf()
+    let invocation = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"/Im0 Do")
+    assert invocation < pdf.len()
+    pdf[invocation + 1u64] = 'N'
+    pdf[invocation + 2u64] = 'o'
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { offset } => offset == 7u64,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects an image subtype without a stream object" {
+    let pdf = one_page_image_xobject_pdf()
+    let stream = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"stream\nX\nendstream")
+    assert stream < pdf.len()
+    for i in 0..b"stream\nX\nendstream".len() {
+        pdf[stream + i] = 32u8
+    }
+
+    let rejected = try {
+        let _ = extract_text(pdf.view_of())?
+        false
+    } catch {
+        Error.UnsupportedContent { .. } => true,
+        e => fail e,
+    }
+    assert rejected
 }
 
 test "decodes Type0 text through its ToUnicode CMap" {
