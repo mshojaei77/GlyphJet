@@ -10,8 +10,8 @@ Generate independent source text and known mappings before PDF creation. Record 
 
 | Family | Cases |
 | --- | --- |
-| CMaps | bfchar, bfrange sequential/array, usecmap, mixed code widths, malformed UTF-16, unmapped codes |
-| Composite fonts | Type0, nonidentity Encoding, CIDToGIDMap, subset remapping, widths |
+| CMaps | ToUnicode bfchar/bfrange sequential/array, Encoding cidchar/cidrange, mixed code widths, usecmap, malformed UTF-16, unmapped codes |
+| Composite fonts | Type0, Identity-H/V, nonidentity embedded Encoding, CIDToGIDMap, subset remapping, widths |
 | Mapping mutations | Missing, incomplete, valid-but-wrong ToUnicode, isolated wrong digit, clean map protection |
 | Reading order | Logical/visual order, rotated baselines, per-word/per-glyph fragmentation, mixed RTL/LTR, brackets |
 | Unicode | Script-specific letter variants, digit scripts, combining marks, ligatures, ZWNJ/ZWJ, variation selectors, directional controls, supplementary characters |

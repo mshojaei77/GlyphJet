@@ -1,6 +1,6 @@
 # Third-party provenance
 
-**No third-party source files or mapping data tables are vendored.** The Blood PDF runtime package is fetched by Blood rather than copied into this repository. The local CMap module is a bounded implementation informed by the reviewed pdfblood parser; its code is independently written and does not include predefined-map data. Research references are listed in [docs/UPSTREAM.md](docs/UPSTREAM.md).
+**No third-party source files or mapping data tables are vendored.** The Blood PDF runtime package is fetched by Blood rather than copied into this repository. The local CMap module is a bounded, independently written implementation informed by the reviewed pdfblood parser; it does not include upstream code or predefined-map data. Research references are listed in [docs/UPSTREAM.md](docs/UPSTREAM.md).
 
 ## Direct runtime dependency
 
@@ -14,7 +14,7 @@ This dependency is not GlyphJet's final text path. Its public text extractor rej
 
 | Component | Upstream / revision | Reviewed symbols | License / notice | Destination / changes | Status |
 |---|---|---|---|---|---|
-| CMap tokenization and ToUnicode parsing | `ohernandezdev/pdfblood`, commit `1edd85b166f72c02431a42bf2d171f9187264849` | `src/cmap.blood`: `Scanner`, `UnicodeMap.parse`, `utf16be_text` | MIT, Copyright (c) 2026 Omar Hernandez; retained in [`notices/PDFBLOOD-LICENSE.txt`](notices/PDFBLOOD-LICENSE.txt) | `cmap.blood`; implement bounded `bfchar`/`bfrange`, code spaces, UTF-16BE validation and parent-map composition; no upstream code or predefined-map data copied | Source reviewed; local unit-tested parser is integrated with the synthetic Type0 `/ToUnicode` path; Encoding/CID/GID integration pending |
+| CMap tokenization and Unicode/Encoding parsing | `ohernandezdev/pdfblood`, commit `1edd85b166f72c02431a42bf2d171f9187264849` | `src/cmap.blood`: `Scanner`, `UnicodeMap.parse`, `utf16be_text` | MIT, Copyright (c) 2026 Omar Hernandez; retained in [`notices/PDFBLOOD-LICENSE.txt`](notices/PDFBLOOD-LICENSE.txt) | `cmap.blood`; local bounded `bfchar`/`bfrange`, codespace, UTF-16BE and parent-map implementation; separately authored `cidchar`/`cidrange` and Identity-H/V CID mapping; no upstream code or predefined-map data copied | Source reviewed; local CMap tests and synthetic Type0 integration cover direct ToUnicode plus embedded Encoding CMaps; predefined/inherited maps and GID/metrics integration remain pending |
 
 Original GlyphJet material is MIT-licensed. Imported code, translations, generated assets, test fixtures, fonts and Unicode data must retain applicable notices and licenses. Root licenses do not establish clearance for every file.
 

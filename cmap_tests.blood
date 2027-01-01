@@ -138,3 +138,78 @@ test "enforces a caller-provided Unicode output limit before appending" {
     assert rejected
     assert std.bytes.eq(out.view_of(), b"X")
 }
+
+test "resolves mixed-width Encoding CMap source codes to distinct CIDs" {
+    let map = parse_cid(
+        b"2 begincodespacerange <00> <7F> <8000> <80FF> endcodespacerange 2 begincidchar <01> 300 <8001> 400 endcidchar 1 begincidrange <02> <04> 500 endcidrange",
+    )?
+    let data = b"\x01\x80\x01\x02\x04"
+    let (one_byte, after_one) = map.next_code(data, 0u64)
+    let (two_byte, after_two) = map.next_code(data, after_one)
+    let (range_first, after_range_first) = map.next_code(data, after_two)
+    let (range_last, after_range_last) = map.next_code(data, after_range_first)
+    let one_code = one_byte ?? Code { value: 0u32, length: 0u8 }
+    let two_code = two_byte ?? Code { value: 0u32, length: 0u8 }
+    let first_range_code = range_first ?? Code { value: 0u32, length: 0u8 }
+    let last_range_code = range_last ?? Code { value: 0u32, length: 0u8 }
+
+    assert one_byte == .Some(Code { value: 1u32, length: 1u8 })
+    assert two_byte == .Some(Code { value: 0x8001u32, length: 2u8 })
+    assert range_first == .Some(Code { value: 2u32, length: 1u8 })
+    assert range_last == .Some(Code { value: 4u32, length: 1u8 })
+    assert map.cid_for(one_code) == .Some(300u32)
+    assert map.cid_for(two_code) == .Some(400u32)
+    assert map.cid_for(first_range_code) == .Some(500u32)
+    assert map.cid_for(last_range_code) == .Some(502u32)
+    assert after_range_last == data.len()
+}
+
+test "Identity-H maps two-byte source codes to the same CID without changing width" {
+    let map = CidMap.identity_h()
+    let data = b"\x00\x01\xff\xfe"
+    let (first, after_first) = map.next_code(data, 0u64)
+    let (second, after_second) = map.next_code(data, after_first)
+    let first_code = first ?? Code { value: 0u32, length: 0u8 }
+    let second_code = second ?? Code { value: 0u32, length: 0u8 }
+
+    assert first == .Some(Code { value: 1u32, length: 2u8 })
+    assert second == .Some(Code { value: 0xfffeu32, length: 2u8 })
+    assert map.cid_for(first_code) == .Some(1u32)
+    assert map.cid_for(second_code) == .Some(0xfffeu32)
+    assert after_second == data.len()
+}
+
+test "rejects Encoding CMaps with unsupported inheritance instead of guessing CIDs" {
+    let rejected = try {
+        let _ = parse_cid(b"/Adobe-Japan1 usecmap")?
+        false
+    } catch {
+        Error.UnsupportedCMap => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects an Encoding CMap without codespaces" {
+    let rejected = try {
+        let _ = parse_cid(b"1 begincidchar <01> 10 endcidchar")?
+        false
+    } catch {
+        Error.MissingCodespaces => true,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects a CID range that exceeds the CID domain" {
+    let rejected = try {
+        let _ = parse_cid(
+            b"1 begincodespacerange <01> <03> endcodespacerange 1 begincidrange <01> <03> 65534 endcidrange",
+        )?
+        false
+    } catch {
+        Error.InvalidCidMapping => true,
+        e => fail e,
+    }
+    assert rejected
+}

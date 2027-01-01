@@ -5,6 +5,7 @@
 /out/
 /.cache/
 /benchmarks/local/
+/benchmarks/data/
 /tests/local/
 *.profraw
 *.profdata

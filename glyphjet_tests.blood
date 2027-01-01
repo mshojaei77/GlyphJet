@@ -8,6 +8,10 @@ priv fn one_page_type0_tounicode_pdf() -> Vec<u8> {
     b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 25 >>\nstream\nBT /F1 12 Tf <0001> Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>\nendobj\n6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>\nendobj\n7 0 obj\n<< /Length 91 >>\nstream\n1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <0645> endbfchar\nendstream\nendobj\nxref\n0 8\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000316 00000 n \n0000000445 00000 n \n0000000600 00000 n \ntrailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n741\n%%EOF\n".to_vec()
 }
 
+priv fn one_page_type0_encoding_cmap_pdf() -> Vec<u8> {
+    b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 27 >>\nstream\nBT /F1 12 Tf <018001> Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding 8 0 R /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>\nendobj\n6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>\nendobj\n7 0 obj\n<< /Length 113 >>\nstream\n2 begincodespacerange <00> <7F> <8000> <80FF> endcodespacerange 2 beginbfchar <01> <0645> <8001> <0628> endbfchar\nendstream\nendobj\n8 0 obj\n<< /Length 109 >>\nstream\n2 begincodespacerange <00> <7F> <8000> <80FF> endcodespacerange 2 begincidchar <01> 300 <8001> 400 endcidchar\nendstream\nendobj\nxref\n0 9\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000318 00000 n \n0000000441 00000 n \n0000000596 00000 n \n0000000760 00000 n \ntrailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n920\n%%EOF\n".to_vec()
+}
+
 test "extracts ASCII text from a one-page PDF" {
     let pdf = one_page_ascii_pdf()
     let text = extract_text(pdf)?
@@ -18,6 +22,29 @@ test "decodes Type0 text through its ToUnicode CMap" {
     let pdf = one_page_type0_tounicode_pdf()
     let text = extract_text(pdf.view_of())?
     assert std.bytes.eq(text.view_of(), b"\xD9\x85\n\x0c")
+}
+
+test "decodes Type0 text with a non-identity embedded Encoding CMap" {
+    let pdf = one_page_type0_encoding_cmap_pdf()
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"\xD9\x85\xD8\xA8\n\x0c")
+}
+
+test "rejects a Type0 source code absent from its Encoding CMap" {
+    let pdf = one_page_type0_encoding_cmap_pdf()
+    let mapping = b"<01> 300"
+    let mapping_at = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), mapping)
+    assert mapping_at < pdf.len()
+    pdf[mapping_at + 2u64] = '2'
+
+    let offset: Option<u64> = try {
+        let _ = extract_text(pdf.view_of())?
+        .None
+    } catch {
+        Error.UnmappedCode { offset } => .Some(offset),
+        e => fail e,
+    }
+    assert offset == .Some(14u64)
 }
 
 test "reports an unmapped Type0 code instead of emitting raw bytes" {

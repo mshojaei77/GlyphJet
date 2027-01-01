@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: foundation in progress. The initial ASCII CLI slice remains supported, and a bounded `bfchar`/`bfrange` ToUnicode path now reaches a synthetic Type0/CID PDF through page-scoped font resources. This does not establish general composite-font support: Encoding CMaps, CID/GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction remain incomplete. A synthetic smoke timing exists; no real-corpus or competitive performance results have been measured.
+Status: foundation in progress. The initial ASCII CLI slice remains supported. Bounded ToUnicode `bfchar`/`bfrange` decoding now works with Identity-H/V and embedded Encoding CMaps using codespaces, `cidchar`, and `cidrange`; independent synthetic tests keep source-code length, CID, and Unicode lookup distinct. General composite-font support remains incomplete: predefined and inherited CMaps, GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction are not implemented. Synthetic smoke timing is not representative or competitive evidence.
 
 ## 0 — Foundation
 
@@ -8,6 +8,7 @@ Status: foundation in progress. The initial ASCII CLI slice remains supported, a
 - [x] Establish a minimal native API and CLI; build and run the Windows x64 executable.
 - [x] Add an independent synthetic one-page ASCII PDF fixture and a regression test for extraction and rejection of raw non-ASCII bytes.
 - [x] Add a reproducible native in-memory extraction benchmark driver and synthetic Type0 fixture generator; no real-font or competitive performance claim is established.
+- [x] Parse bounded embedded Encoding CMaps with mixed-width codespaces, `cidchar`, and `cidrange`; support `Identity-H` and `Identity-V` source-to-CID mapping.
 - [ ] Expand the fixture generator and baseline adapters; measure baseline parsing, extraction and failures.
 - [ ] Review each proposed upstream file, asset and license before porting; update the provenance ledger.
 - [ ] Measure baseline container parsing and extraction, including failures.
@@ -17,7 +18,7 @@ Gate: build and test invocations and one independently specified expected output
 ## 0.1 — Native Multilingual Core
 
 - [ ] Reuse Blood container and font facilities where correct; enforce bounded object, stream and CMap work.
-- [ ] Implement length-aware ToUnicode and Encoding CMaps, codespace ranges, inheritance, CID/GID resolution, simple-font encodings and width lookup.
+- [ ] Complete length-aware ToUnicode and Encoding CMaps, `usecmap` inheritance, predefined maps, CID/GID resolution, simple-font encodings and width lookup.
 - [ ] Decode Unicode sequences, surrogate pairs and ligatures without silent loss.
 - [ ] Establish the Unicode Correctness Suite with independent gold fixtures and protected clean regressions.
 - [ ] Interpret text state and transformations, TJ numeric operands, Form XObjects and marked content/ActualText.

@@ -44,6 +44,12 @@ Five release-process runs on Windows x64 with Blood 0.0.28 and LLVM 23.1.7, usin
 
 These figures describe only this synthetic workload and machine. They are not representative throughput, cross-machine comparisons, or evidence of a speedup.
 
+### Encoding-CMap validation slice
+
+After adding Identity-H/V and bounded embedded Encoding-CMap source-to-CID validation, five more release-process runs used the same 4,963-byte generator PDF and 2,002-byte gold. The output matched gold in every run. Per-process medians were 17.272, 17.048, 17.701, 17.246 and 17.169 μs/extraction; the median of those five medians was 17.246 μs. The corresponding p95 values were 24.403, 17.384, 18.650, 18.016 and 17.328 μs. Each run reported 41 allocations and 24,064 heap bytes per extraction; peak RSS ranged from 4,599,808 to 4,624,384 bytes.
+
+This small synthetic sample does not establish a speedup over the earlier 17.588 μs median: the difference is within this workload's run-to-run variation, and the new path adds one allocation and 320 heap bytes per extraction. A generic shared decoder experiment measured 20.038 μs median and was rejected; the fixed-width Identity decoder was restored after this regression. Raw machine-readable runs are kept in the ignored local benchmark directory.
+
 ## Optimization experiments
 
 | Experiment | Compare | Measure |

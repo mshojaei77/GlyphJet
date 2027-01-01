@@ -34,6 +34,7 @@ priv struct TextScanner {
 
 priv struct FontDecoder {
     map: Option<cmap.UnicodeMap>,
+    cid_map: Option<cmap.CidMap>,
     requires_map: bool,
 }
 
@@ -229,12 +230,58 @@ priv fn load_font_decoder(
         let os = doc.objstm_pool.view_of()
         pdf.obj_is_name(data, doc.arena, os, subtype, "Type0")
     } else { false }
+    let cid_map: Option<cmap.CidMap> = .None
+    if is_type0 {
+        let encoding_ref_opt = {
+            let os = doc.objstm_pool.view_of()
+            pdf.dict_get(data, doc.arena, os, font, "Encoding")
+        }
+        let .Some(encoding_ref) = encoding_ref_opt else {
+            return FontDecoder { map: .None, cid_map: .None, requires_map: true }
+        }
+        let encoding = pdf.resolve_obj(data, mut doc, encoding_ref)?
+        let os = doc.objstm_pool.view_of()
+        if pdf.obj_is_name(data, doc.arena, os, encoding, "Identity-H") {
+            cid_map = .Some(cmap.CidMap.identity_h())
+        } else if pdf.obj_is_name(data, doc.arena, os, encoding, "Identity-V") {
+            cid_map = .Some(cmap.CidMap.identity_v())
+        } else {
+            match pdf.arena_get(doc.arena, encoding) {
+                .Stream { dict, data_src, data_start, data_len } => {
+                    let use_cmap = {
+                        let os = doc.objstm_pool.view_of()
+                        pdf.dict_get(data, doc.arena, os, dict, "UseCMap")
+                    }
+                    if use_cmap is .Some(_) { fail cmap.Error.UnsupportedCMap }
+                    let source = match data_src {
+                        .Main => data,
+                        .Pool => doc.arena.pool(),
+                        .ObjStm => doc.objstm_pool.view_of(),
+                    }
+                    if data_start > source.len() || data_len > source.len() - data_start {
+                        fail pdf.Error.InvalidStream { obj_num: 0u64 }
+                    }
+                    let raw = source[data_start..data_start + data_len]
+                    let decoded = pdf.decode_stream_with_dict(
+                        data,
+                        doc.arena,
+                        doc.objstm_pool.view_of(),
+                        dict,
+                        raw,
+                        pdf.MAX_STREAM_DECODE,
+                    )?
+                    cid_map = .Some(cmap.parse_cid(decoded.view_of())?)
+                },
+                _ => fail .UnsupportedFont { offset: name_offset },
+            }
+        }
+    }
     let to_unicode_ref_opt = {
         let os = doc.objstm_pool.view_of()
         pdf.dict_get(data, doc.arena, os, font, "ToUnicode")
     }
     let .Some(to_unicode_ref) = to_unicode_ref_opt else {
-        return FontDecoder { map: .None, requires_map: is_type0 }
+        return FontDecoder { map: .None, cid_map, requires_map: is_type0 }
     }
     let to_unicode = pdf.resolve_obj(data, mut doc, to_unicode_ref)?
     let .Stream { dict, data_src, data_start, data_len } = pdf.arena_get(doc.arena, to_unicode) else {
@@ -258,7 +305,7 @@ priv fn load_font_decoder(
         pdf.MAX_STREAM_DECODE,
     )?
     let map = cmap.parse_unicode(decoded.view_of())?
-    FontDecoder { map: .Some(map), requires_map: is_type0 }
+    FontDecoder { map: .Some(map), cid_map, requires_map: is_type0 }
 }
 
 priv fn decode_text_string(data: [u8], token: TextToken, mut out: std.bytes.Bytes) fails { Error } {
@@ -337,14 +384,29 @@ priv fn append_ascii_bytes(raw: [u8], mut out: std.bytes.Bytes) fails { pdf.Erro
 
 priv fn append_mapped_bytes(
     map: cmap.UnicodeMap,
+    cid_map: Option<cmap.CidMap>,
     raw: [u8],
     source_offset: u64,
     mut out: std.bytes.Bytes,
 ) fails { cmap.Error, Error } {
     let at: u64 = 0u64
     while at < raw.len() {
-        let (.Some(code), next) = map.next_code(raw, at, 1u8) else {
-            fail .UnmappedCode { offset: source_offset }
+        let (code, next) = match cid_map {
+            .Some(cids) => {
+                let (.Some(source_code), next_at) = cids.next_code(raw, at) else {
+                    fail .UnmappedCode { offset: source_offset }
+                }
+                if cids.cid_for(source_code) is .None {
+                    fail .UnmappedCode { offset: source_offset }
+                }
+                (source_code, next_at)
+            },
+            .None => {
+                let (.Some(source_code), next_at) = map.next_code(raw, at, 1u8) else {
+                    fail .UnmappedCode { offset: source_offset }
+                }
+                (source_code, next_at)
+            },
         }
         if next <= at { fail .UnmappedCode { offset: source_offset } }
         let status = map.append_utf8_limited(code, mut out, MAX_EXTRACTED_TEXT)?
@@ -375,7 +437,12 @@ priv fn append_text_token(
     let decoded = std.bytes.Bytes.new()
     decode_text_string(data, token, mut decoded)?
     match decoder.map {
-        .Some(map) => append_mapped_bytes(map, decoded.view_of(), token.start, mut out)?,
+        .Some(map) => {
+            if decoder.requires_map && decoder.cid_map is .None {
+                fail .UnsupportedFont { offset: token.start }
+            }
+            append_mapped_bytes(map, decoder.cid_map, decoded.view_of(), token.start, mut out)?
+        },
         .None => {
             if decoder.requires_map {
                 fail .UnsupportedFont { offset: token.start }
@@ -503,9 +570,17 @@ priv fn extract_content_bytes(
                             .Some(map) => map.storage_bytes(),
                             .None => 0u64,
                         }
+                        let cid_weight = match decoder.cid_map {
+                            .Some(map) => map.storage_bytes(),
+                            .None => 0u64,
+                        }
                         if weight > MAX_FONT_CACHE_BYTES {
                             fail .ContentWorkLimit
                         }
+                        if cid_weight > MAX_FONT_CACHE_BYTES - weight {
+                            fail .ContentWorkLimit
+                        }
+                        let weight = weight + cid_weight
                         if font_cache.len() >= MAX_FONT_CACHE_ENTRIES
                             || weight > MAX_FONT_CACHE_BYTES - font_cache_bytes {
                             font_cache.clear()

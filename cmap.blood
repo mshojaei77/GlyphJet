@@ -23,6 +23,9 @@ pub enum DecodeStatus {
 pub enum Error {
     LimitExceeded { what: str },
     AmbiguousCodespaces,
+    MissingCodespaces,
+    UnsupportedCMap,
+    InvalidCidMapping,
 }
 
 @derive(Copy, Eq, Show)
@@ -45,6 +48,122 @@ priv struct CodeSpace {
     length: u8,
     low: u32,
     high: u32,
+}
+
+priv fn next_code_in_spaces(
+    spaces: [CodeSpace],
+    data: [u8],
+    at: u64,
+    fallback_width: u8,
+) -> (Option<Code>, u64) {
+    if at >= data.len() { return (.None, data.len()) }
+    if spaces.len() == 0u64 {
+        if fallback_width == 0u8 { return (.None, at) }
+        let width = if fallback_width <= 4u8 { fallback_width } else { 1u8 }
+        let end = at + width.to_u64()
+        if end > data.len() { return (.None, data.len()) }
+        let value: u32 = 0u32
+        for i in at..end { value = (value << 8) | data[i].to_u32() }
+        return (.Some(Code { value, length: width }), end)
+    }
+
+    let value: u32 = 0u32
+    let length: u8 = 0u8
+    let i = at
+    while i < data.len() && length < 4u8 {
+        value = (value << 8) | data[i].to_u32()
+        length += 1u8
+        i += 1u64
+        let exact = false
+        let prefix = false
+        for space in spaces {
+            if space.length == length && value >= space.low && value <= space.high {
+                exact = true
+            } else if space.length > length {
+                let shift = (space.length - length).to_u32() * 8u32
+                let low_prefix = space.low >> shift
+                let high_prefix = space.high >> shift
+                if value >= low_prefix && value <= high_prefix { prefix = true }
+            }
+        }
+        if exact { return (.Some(Code { value, length }), i) }
+        if !prefix { return (.None, if length == 1u8 { i } else { i - 1u64 }) }
+    }
+    (.None, i)
+}
+
+@derive(Copy)
+priv struct CidEntry {
+    code: Code,
+    cid: u32,
+    order: u32,
+}
+
+pub struct CidMap {
+    priv entries: Vec<CidEntry>,
+    priv codespaces: Vec<CodeSpace>,
+    priv next_order: u32,
+    priv identity_width: u8,
+}
+
+priv fn CidMap.empty() -> CidMap {
+    CidMap {
+        entries: [],
+        codespaces: [],
+        next_order: 0u32,
+        identity_width: 0u8,
+    }
+}
+
+pub fn CidMap.identity_h() -> CidMap {
+    let map = CidMap.empty()
+    map.codespaces.push(CodeSpace { length: 2u8, low: 0u32, high: 0xffffu32 })
+    map.identity_width = 2u8
+    map
+}
+
+pub fn CidMap.identity_v() -> CidMap {
+    CidMap.identity_h()
+}
+
+pub fn CidMap.storage_bytes(map: CidMap) -> u64 {
+    map.entries.len() * 32u64 + map.codespaces.len() * 32u64
+}
+
+pub fn CidMap.cid_for(map: CidMap, code: Code) -> Option<u32> {
+    if map.identity_width != 0u8 {
+        if code.length == map.identity_width { return .Some(code.value) }
+        return .None
+    }
+    let low: u64 = 0u64
+    let high = map.entries.len()
+    while low < high {
+        let mid = (low + high) / 2u64
+        if Code.less(map.entries[mid].code, code) {
+            low = mid + 1u64
+        } else {
+            high = mid
+        }
+    }
+    let found: Option<u32> = .None
+    let i = low
+    while i < map.entries.len() && map.entries[i].code == code {
+        found = .Some(map.entries[i].cid)
+        i += 1u64
+    }
+    found
+}
+
+pub fn CidMap.next_code(map: CidMap, data: [u8], at: u64) -> (Option<Code>, u64) {
+    if map.identity_width != 0u8 {
+        if at >= data.len() { return (.None, data.len()) }
+        let end = at + map.identity_width.to_u64()
+        if end > data.len() { return (.None, data.len()) }
+        let value: u32 = 0u32
+        for i in at..end { value = (value << 8) | data[i].to_u32() }
+        return (.Some(Code { value, length: map.identity_width }), end)
+    }
+    next_code_in_spaces(map.codespaces.view_of(), data, at, 0u8)
 }
 
 priv fn codespace_is_ambiguous(existing: [CodeSpace], candidate: CodeSpace) -> bool {
@@ -646,6 +765,161 @@ pub fn parse_unicode(data: [u8]) -> UnicodeMap fails { Error } {
     parse_unicode_with_parent(data, UnicodeMap.new())?
 }
 
+priv fn cid_entry_less(a: CidEntry, b: CidEntry) -> bool {
+    if Code.less(a.code, b.code) { return true }
+    if Code.less(b.code, a.code) { return false }
+    a.order < b.order
+}
+
+priv fn CidMap.finish(mut map: CidMap) {
+    map.entries.sort_by { a, b =>
+        if cid_entry_less(a, b) {
+            std.Ordering.Less
+        } else if cid_entry_less(b, a) {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+}
+
+priv fn parse_cid_value(data: [u8], token: Token) -> Option<u32> {
+    if !(token.kind is TokenKind.Word) || token.start >= token.end { return .None }
+    let value: u32 = 0u32
+    for i in token.start..token.end {
+        let b = data[i]
+        if b < '0' || b > '9' { return .None }
+        let digit = (b - '0').to_u32()
+        if value > (0xffffu32 - digit) / 10u32 { return .None }
+        value = value * 10u32 + digit
+    }
+    .Some(value)
+}
+
+priv fn add_cid(mut map: CidMap, source: [u8], cid: u32) fails { Error } {
+    if source.len() < 1u64 || source.len() > 4u64 || cid > 0xffffu32 {
+        fail .InvalidCidMapping
+    }
+    if map.entries.len() >= MAX_CMAP_ENTRIES {
+        fail .LimitExceeded { what: "Encoding CMap entries" }
+    }
+    map.entries.push(CidEntry {
+        code: Code { value: code_value(source), length: source.len().to_u8() },
+        cid,
+        order: map.next_order,
+    })
+    map.next_order += 1u32
+}
+
+priv fn parse_cid_codespaces(
+    mut scanner: Scanner,
+    data: [u8],
+    mut map: CidMap,
+) fails { Error } {
+    loop {
+        let low_token = scanner.next(data)?
+        if token_is(data, low_token, "endcodespacerange") { return }
+        if low_token.kind is TokenKind.End { fail .InvalidCidMapping }
+        if !(low_token.kind is TokenKind.Hex) { fail .InvalidCidMapping }
+        let high_token = scanner.next(data)?
+        if !(high_token.kind is TokenKind.Hex) { fail .InvalidCidMapping }
+        let (low_bytes, low_ok) = decode_hex(data, low_token)
+        let (high_bytes, high_ok) = decode_hex(data, high_token)
+        if !low_ok || !high_ok || low_bytes.len() < 1u64 || low_bytes.len() > 4u64
+            || low_bytes.len() != high_bytes.len()
+            || code_value(low_bytes.view_of()) > code_value(high_bytes.view_of()) {
+            fail .InvalidCidMapping
+        }
+        if map.codespaces.len() >= MAX_CMAP_CODESPACES {
+            fail .LimitExceeded { what: "Encoding CMap codespaces" }
+        }
+        let candidate = CodeSpace {
+            length: low_bytes.len().to_u8(),
+            low: code_value(low_bytes.view_of()),
+            high: code_value(high_bytes.view_of()),
+        }
+        if codespace_is_ambiguous(map.codespaces.view_of(), candidate) {
+            fail .AmbiguousCodespaces
+        }
+        map.codespaces.push(candidate)
+    }
+}
+
+priv fn parse_cidchar(mut scanner: Scanner, data: [u8], mut map: CidMap) fails { Error } {
+    loop {
+        let source_token = scanner.next(data)?
+        if token_is(data, source_token, "endcidchar") { return }
+        if !(source_token.kind is TokenKind.Hex) { fail .InvalidCidMapping }
+        let cid_token = scanner.next(data)?
+        let (.Some(cid)) = parse_cid_value(data, cid_token) else {
+            fail .InvalidCidMapping
+        }
+        let (source, source_ok) = decode_hex(data, source_token)
+        if !source_ok { fail .InvalidCidMapping }
+        add_cid(mut map, source.view_of(), cid)?
+    }
+}
+
+priv fn parse_cidrange(mut scanner: Scanner, data: [u8], mut map: CidMap) fails { Error } {
+    loop {
+        let low_token = scanner.next(data)?
+        if token_is(data, low_token, "endcidrange") { return }
+        if !(low_token.kind is TokenKind.Hex) { fail .InvalidCidMapping }
+        let high_token = scanner.next(data)?
+        let cid_token = scanner.next(data)?
+        if !(high_token.kind is TokenKind.Hex) { fail .InvalidCidMapping }
+        let (.Some(first_cid)) = parse_cid_value(data, cid_token) else {
+            fail .InvalidCidMapping
+        }
+        let (low_bytes, low_ok) = decode_hex(data, low_token)
+        let (high_bytes, high_ok) = decode_hex(data, high_token)
+        let low = code_value(low_bytes.view_of())
+        let high = code_value(high_bytes.view_of())
+        if !low_ok || !high_ok || low_bytes.len() < 1u64 || low_bytes.len() > 4u64
+            || low_bytes.len() != high_bytes.len() || low > high {
+            fail .InvalidCidMapping
+        }
+        let count = high.to_u64() - low.to_u64() + 1u64
+        if count > MAX_CMAP_ENTRIES - map.entries.len() {
+            fail .LimitExceeded { what: "Encoding CMap range expansion" }
+        }
+        if first_cid.to_u64() + count - 1u64 > 0xffffu64 {
+            fail .InvalidCidMapping
+        }
+        let code = low.to_u64()
+        while code <= high.to_u64() {
+            let source = encode_code(code.to_u32(), low_bytes.len().to_u8())
+            add_cid(mut map, source.view_of(), (first_cid.to_u64() + code - low.to_u64()).to_u32())?
+            code += 1u64
+        }
+    }
+}
+
+/// Parses an embedded Encoding CMap with explicit codespaces, `cidchar`, and `cidrange`.
+/// `usecmap` inheritance and predefined CMaps must be resolved by the caller and are rejected.
+pub fn parse_cid(data: [u8]) -> CidMap fails { Error } {
+    if data.len() > MAX_CMAP_BYTES {
+        fail .LimitExceeded { what: "Encoding CMap stream bytes" }
+    }
+    let map = CidMap.empty()
+    let scanner = Scanner { pos: 0u64, work: 0u64 }
+    while true {
+        let token = scanner.next(data)?
+        if token.kind is TokenKind.End { break }
+        if token_is(data, token, "usecmap") { fail .UnsupportedCMap }
+        if token_is(data, token, "begincidchar") {
+            parse_cidchar(mut scanner, data, mut map)?
+        } else if token_is(data, token, "begincidrange") {
+            parse_cidrange(mut scanner, data, mut map)?
+        } else if token_is(data, token, "begincodespacerange") {
+            parse_cid_codespaces(mut scanner, data, mut map)?
+        }
+    }
+    if map.codespaces.len() == 0u64 { fail .MissingCodespaces }
+    map.finish()
+    map
+}
+
 priv fn exact_entry(map: UnicodeMap, code: Code) -> Option<UnicodeEntry> {
     let low: u64 = 0u64
     let high = map.entries.len()
@@ -700,45 +974,5 @@ pub fn UnicodeMap.next_code(
     at: u64,
     fallback_width: u8,
 ) -> (Option<Code>, u64) {
-    if at >= data.len() { return (.None, data.len()) }
-    if map.codespaces.len() == 0u64 {
-        let width = if fallback_width >= 1u8 && fallback_width <= 4u8 {
-            fallback_width
-        } else {
-            1u8
-        }
-        let end = at + width.to_u64()
-        if end > data.len() { return (.None, data.len()) }
-        let value: u32 = 0u32
-        for i in at..end { value = (value << 8) | data[i].to_u32() }
-        return (.Some(Code { value, length: width }), end)
-    }
-
-    let value: u32 = 0u32
-    let length: u8 = 0u8
-    let i = at
-    while i < data.len() && length < 4u8 {
-        value = (value << 8) | data[i].to_u32()
-        length += 1u8
-        i += 1u64
-        let exact = false
-        let prefix = false
-        for space in map.codespaces {
-            if space.length == length && value >= space.low && value <= space.high {
-                exact = true
-            } else if space.length > length {
-                let shift = (space.length - length).to_u32() * 8u32
-                let low_prefix = space.low >> shift
-                let high_prefix = space.high >> shift
-                if value >= low_prefix && value <= high_prefix { prefix = true }
-            }
-        }
-        if exact {
-            return (.Some(Code { value, length }), i)
-        }
-        if !prefix {
-            return (.None, if length == 1u8 { i } else { i - 1u64 })
-        }
-    }
-    (.None, i)
+    next_code_in_spaces(map.codespaces.view_of(), data, at, fallback_width)
 }
