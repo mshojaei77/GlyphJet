@@ -13,6 +13,9 @@ class WorkloadGenerationTests(unittest.TestCase):
             set(first),
             {
                 "tiny-simple",
+                "literal-large",
+                "literal-fragmented",
+                "type0-literal-composite",
                 "type0-sparse-cmap",
                 "type0-dense-cmap",
                 "shared-font",
@@ -38,6 +41,26 @@ class WorkloadGenerationTests(unittest.TestCase):
         workloads = make_workloads()
 
         self.assertEqual(workloads["tiny-simple"][1], b"GlyphJet\n\x0c")
+        self.assertEqual(
+            workloads["literal-large"][1],
+            b"A" * 1024 + b"\n\x0c",
+        )
+        self.assertEqual(
+            workloads["literal-fragmented"][0].count(b"(A) Tj"),
+            1024,
+        )
+        self.assertEqual(
+            workloads["type0-literal-composite"][0].count(b"beginbfchar"),
+            2,
+        )
+        self.assertIn(
+            b"BT /F1 12 Tf (\x01\x80\x01\x81",
+            workloads["type0-literal-composite"][0],
+        )
+        self.assertEqual(
+            workloads["type0-literal-composite"][1],
+            workloads["type0-dense-cmap"][1],
+        )
         self.assertEqual(workloads["type0-sparse-cmap"][0].count(b"beginbfchar"), 1)
         self.assertEqual(workloads["type0-dense-cmap"][0].count(b"beginbfchar"), 2)
         self.assertNotIn(b"/Filter /FlateDecode", workloads["uncompressed-content"][0])

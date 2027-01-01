@@ -12,6 +12,7 @@ PAGE_COUNT = 128
 FORM_REPETITIONS = 128
 TYPE0_GLYPHS = 128
 FONT_COUNT = 4
+LITERAL_GLYPHS = 1024
 
 
 def _stream(data: bytes, extra: bytes = b"") -> bytes:
@@ -63,15 +64,17 @@ def _finish_pages(objects: list[bytes], page_ids: list[int]) -> bytes:
     return _assemble_pdf(objects)
 
 
-def _cmap(mapping_count: int) -> bytes:
+def _cmap(mapping_count: int, code_start: int = 1) -> bytes:
     if not 1 <= mapping_count <= 0xFFFF:
         raise ValueError("mapping_count must be between 1 and 65535")
+    if code_start < 0 or code_start + mapping_count > 0x10000:
+        raise ValueError("CMap source-code range must fit in two bytes")
 
     sections = [
         b"1 begincodespacerange <0000> <FFFF> endcodespacerange",
     ]
-    for start in range(1, mapping_count + 1, 100):
-        stop = min(start + 100, mapping_count + 1)
+    for start in range(code_start, code_start + mapping_count, 100):
+        stop = min(start + 100, code_start + mapping_count)
         entries = b" ".join(
             f"<{code:04X}> <0645>".encode("ascii") for code in range(start, stop)
         )
@@ -89,9 +92,10 @@ def _add_type0_fonts(
     mapping_count: int,
     font_count: int,
     shared: bool,
+    code_start: int = 1,
 ) -> list[int]:
     cmap_id = len(objects) + 1
-    objects.append(_stream(_cmap(mapping_count)))
+    objects.append(_stream(_cmap(mapping_count, code_start)))
     cid_id = len(objects) + 1
     objects.append(
         b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo "
@@ -156,15 +160,32 @@ def _type0_workload(
     font_count: int = 1,
     shared: bool = True,
     compressed: bool = False,
+    literal_codes: bool = False,
+    code_start: int = 1,
 ) -> bytes:
     objects = _document_objects()
-    font_ids = _add_type0_fonts(objects, mapping_count, font_count, shared)
+    font_ids = _add_type0_fonts(
+        objects,
+        mapping_count,
+        font_count,
+        shared,
+        code_start,
+    )
     content = bytearray(b"BT ")
     for index, codes in enumerate(code_groups):
         font_index = 1 if shared else index + 1
-        content.extend(b"/F" + str(font_index).encode("ascii") + b" 12 Tf <")
-        content.extend(b"".join(f"{code:04X}".encode("ascii") for code in codes))
-        content.extend(b"> Tj ")
+        content.extend(b"/F" + str(font_index).encode("ascii") + b" 12 Tf ")
+        if literal_codes:
+            content.extend(b"(")
+            raw_codes = [code.to_bytes(2, "big") for code in codes]
+            if any(any(byte in b"()\\" for byte in code) for code in raw_codes):
+                raise ValueError("literal Type0 codes must not contain PDF literal delimiters")
+            content.extend(b"".join(raw_codes))
+            content.extend(b") Tj ")
+        else:
+            content.extend(b"<")
+            content.extend(b"".join(f"{code:04X}".encode("ascii") for code in codes))
+            content.extend(b"> Tj ")
     content.extend(b"ET")
 
     stream_data = bytes(content)
@@ -183,6 +204,31 @@ def _simple_text_workload() -> bytes:
     font_id = len(objects) + 1
     objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     content = b"BT /F1 12 Tf (GlyphJet) Tj ET"
+    content_id = len(objects) + 1
+    objects.append(_stream(content))
+    page_id = _page(
+        objects,
+        b"<< /Font << /F1 " + str(font_id).encode("ascii") + b" 0 R >> >>",
+        content_id,
+    )
+    return _finish_pages(objects, [page_id])
+
+
+def _literal_workload(glyph_count: int, text_ops: int) -> bytes:
+    if glyph_count < 1:
+        raise ValueError("glyph_count must be positive")
+    if not 1 <= text_ops <= glyph_count:
+        raise ValueError("text_ops must be between 1 and glyph_count")
+
+    objects = _document_objects()
+    font_id = len(objects) + 1
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    base_count, extra = divmod(glyph_count, text_ops)
+    shows = []
+    for index in range(text_ops):
+        size = base_count + (1 if index < extra else 0)
+        shows.append(b"(" + b"A" * size + b") Tj")
+    content = b"BT /F1 12 Tf " + b" ".join(shows) + b" ET"
     content_id = len(objects) + 1
     objects.append(_stream(content))
     page_id = _page(
@@ -248,6 +294,23 @@ def make_workloads() -> dict[str, Workload]:
 
     return {
         "tiny-simple": (_simple_text_workload(), b"GlyphJet\n\x0c"),
+        "literal-large": (
+            _literal_workload(LITERAL_GLYPHS, 1),
+            b"A" * LITERAL_GLYPHS + b"\n\x0c",
+        ),
+        "literal-fragmented": (
+            _literal_workload(LITERAL_GLYPHS, LITERAL_GLYPHS),
+            b"A" * LITERAL_GLYPHS + b"\n\x0c",
+        ),
+        "type0-literal-composite": (
+            _type0_workload(
+                [list(range(0x180, 0x180 + TYPE0_GLYPHS))],
+                TYPE0_GLYPHS,
+                literal_codes=True,
+                code_start=0x180,
+            ),
+            _gold(TYPE0_GLYPHS),
+        ),
         "type0-sparse-cmap": (
             _type0_workload([sparse_codes], 1),
             _gold(TYPE0_GLYPHS),

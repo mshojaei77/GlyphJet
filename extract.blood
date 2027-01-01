@@ -45,6 +45,7 @@ priv struct TextToken {
     start: u64,
     end: u64,
     closed: bool,
+    has_escape: bool,
 }
 
 @derive(Copy)
@@ -154,17 +155,35 @@ priv fn next_text_token(mut scanner: TextScanner, data: [u8]) -> TextToken fails
         }
     }
     if scanner.pos >= data.len() {
-        return TextToken { kind: .End, start: scanner.pos, end: scanner.pos, closed: true }
+        return TextToken {
+            kind: .End,
+            start: scanner.pos,
+            end: scanner.pos,
+            closed: true,
+            has_escape: false,
+        }
     }
 
     let b = data[scanner.pos]
     if b == '[' {
         scanner.pos += 1u64
-        return TextToken { kind: .ArrayStart, start: scanner.pos - 1u64, end: scanner.pos, closed: true }
+        return TextToken {
+            kind: .ArrayStart,
+            start: scanner.pos - 1u64,
+            end: scanner.pos,
+            closed: true,
+            has_escape: false,
+        }
     }
     if b == ']' {
         scanner.pos += 1u64
-        return TextToken { kind: .ArrayEnd, start: scanner.pos - 1u64, end: scanner.pos, closed: true }
+        return TextToken {
+            kind: .ArrayEnd,
+            start: scanner.pos - 1u64,
+            end: scanner.pos,
+            closed: true,
+            has_escape: false,
+        }
     }
     if b == '/' {
         scanner.pos += 1u64
@@ -172,13 +191,25 @@ priv fn next_text_token(mut scanner: TextScanner, data: [u8]) -> TextToken fails
         while scanner.pos < data.len() && !text_delimiter(data[scanner.pos]) {
             scanner.pos += 1u64
         }
-        return TextToken { kind: .Name, start, end: scanner.pos, closed: true }
+        return TextToken {
+            kind: .Name,
+            start,
+            end: scanner.pos,
+            closed: true,
+            has_escape: false,
+        }
     }
     if b == '<' {
         if scanner.pos + 1u64 < data.len() && data[scanner.pos + 1u64] == '<' {
             let start = scanner.pos
             scanner.pos += 2u64
-            return TextToken { kind: .Other, start, end: scanner.pos, closed: true }
+            return TextToken {
+                kind: .Other,
+                start,
+                end: scanner.pos,
+                closed: true,
+                has_escape: false,
+            }
         }
         scanner.pos += 1u64
         let start = scanner.pos
@@ -188,20 +219,28 @@ priv fn next_text_token(mut scanner: TextScanner, data: [u8]) -> TextToken fails
         let end = scanner.pos
         let closed = scanner.pos < data.len()
         if closed { scanner.pos += 1u64 }
-        return TextToken { kind: .Hex, start, end, closed }
+        return TextToken { kind: .Hex, start, end, closed, has_escape: false }
     }
     if b == '>' && scanner.pos + 1u64 < data.len() && data[scanner.pos + 1u64] == '>' {
         let start = scanner.pos
         scanner.pos += 2u64
-        return TextToken { kind: .Other, start, end: scanner.pos, closed: true }
+        return TextToken {
+            kind: .Other,
+            start,
+            end: scanner.pos,
+            closed: true,
+            has_escape: false,
+        }
     }
     if b == '(' {
         scanner.pos += 1u64
         let start = scanner.pos
         let depth: u64 = 1u64
+        let has_escape = false
         while scanner.pos < data.len() {
             let ch = data[scanner.pos]
             if ch == '\\' {
+                has_escape = true
                 scanner.pos += 1u64
                 if scanner.pos < data.len() { scanner.pos += 1u64 }
             } else if ch == '(' {
@@ -212,13 +251,25 @@ priv fn next_text_token(mut scanner: TextScanner, data: [u8]) -> TextToken fails
                 let end = scanner.pos
                 scanner.pos += 1u64
                 if depth == 0u64 {
-                    return TextToken { kind: .Literal, start, end, closed: true }
+                    return TextToken {
+                        kind: .Literal,
+                        start,
+                        end,
+                        closed: true,
+                        has_escape,
+                    }
                 }
             } else {
                 scanner.pos += 1u64
             }
         }
-        return TextToken { kind: .Literal, start, end: data.len(), closed: false }
+        return TextToken {
+            kind: .Literal,
+            start,
+            end: data.len(),
+            closed: false,
+            has_escape,
+        }
     }
 
     let start = scanner.pos
@@ -226,7 +277,13 @@ priv fn next_text_token(mut scanner: TextScanner, data: [u8]) -> TextToken fails
     while scanner.pos < data.len() && !text_delimiter(data[scanner.pos]) {
         scanner.pos += 1u64
     }
-    TextToken { kind: .Word, start, end: scanner.pos, closed: true }
+    TextToken {
+        kind: .Word,
+        start,
+        end: scanner.pos,
+        closed: true,
+        has_escape: false,
+    }
 }
 
 priv fn text_token_is(data: [u8], token: TextToken, word: str) -> bool {
@@ -655,20 +712,26 @@ priv fn append_text_token(
     mut decoded: std.bytes.Bytes,
     mut out: std.bytes.Bytes,
 ) fails { pdf.Error, cmap.Error, Error } {
-    decoded.clear()
-    decode_text_string(data, token, mut decoded)?
+    let raw: [u8] = if token.kind is TextTokenKind.Literal && !token.has_escape {
+        if !token.closed { fail .MalformedString { offset: token.start } }
+        data[token.start..token.end]
+    } else {
+        decoded.clear()
+        decode_text_string(data, token, mut decoded)?
+        decoded.view_of()
+    }
     match decoder.map {
         .Some(map) => {
             if decoder.requires_map && decoder.cid_map is .None {
                 fail .UnsupportedFont { offset: token.start }
             }
-            append_mapped_bytes(map, decoder.cid_map, decoded.view_of(), token.start, mut out)?
+            append_mapped_bytes(map, decoder.cid_map, raw, token.start, mut out)?
         },
         .None => {
             if decoder.requires_map {
                 fail .UnsupportedFont { offset: token.start }
             }
-            append_ascii_bytes(decoded.view_of(), mut out)?
+            append_ascii_bytes(raw, mut out)?
         },
     }
 }

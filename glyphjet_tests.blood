@@ -235,8 +235,49 @@ priv fn one_page_ascii_pdf() -> Vec<u8> {
     b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 45 >>\nstream\nBT /F1 12 Tf 72 720 Td (Hello GlyphJet) Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000336 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n406\n%%EOF\n".to_vec()
 }
 
+priv fn one_page_ascii_show_pdf(operand: [u8]) -> Vec<u8> {
+    let content = std.bytes.Bytes.new()
+    content.push_bytes(b"BT /F1 12 Tf ")
+    content.push_bytes(operand)
+    content.push_bytes(b" Tj ET")
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(content.view_of(), ""))
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec())
+    test_pdf(objects)
+}
+
 priv fn one_page_type0_tounicode_pdf() -> Vec<u8> {
     b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 25 >>\nstream\nBT /F1 12 Tf <0001> Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>\nendobj\n6 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>\nendobj\n7 0 obj\n<< /Length 91 >>\nstream\n1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <0645> endbfchar\nendstream\nendobj\nxref\n0 8\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000316 00000 n \n0000000445 00000 n \n0000000600 00000 n \ntrailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n741\n%%EOF\n".to_vec()
+}
+
+priv fn one_page_type0_literal_pdf(literal: [u8]) -> Vec<u8> {
+    let content = std.bytes.Bytes.new()
+    content.push_bytes(b"BT /F1 12 Tf (")
+    content.push_bytes(literal)
+    content.push_bytes(b") Tj ET")
+    let objects: Vec<Vec<u8>> = []
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())
+    objects.push(b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec())
+    objects.push(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(content.view_of(), ""))
+    objects.push(
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /Demo /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>".to_vec(),
+    )
+    objects.push(
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Demo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>".to_vec(),
+    )
+    objects.push(test_pdf_stream(
+        b"1 begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfchar <8001> <0645> <8002> <0628> endbfchar",
+        "",
+    ))
+    test_pdf(objects)
 }
 
 priv fn one_page_type0_repeated_shows_pdf() -> Vec<u8> {
@@ -887,6 +928,119 @@ test "decodes escaped newlines in literal text strings" {
 
     let text = extract_text(pdf.view_of())?
     assert std.bytes.eq(text.view_of(), b"Hi\nThere\n\x0c")
+}
+
+test "decodes nested parentheses in unescaped literal text" {
+    let pdf = one_page_ascii_show_pdf(b"(A((B))C)")
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"A((B))C\n\x0c")
+}
+
+test "keeps empty unescaped literals empty" {
+    let pdf = one_page_ascii_show_pdf(b"()")
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"\n\x0c")
+}
+
+test "keeps operator-looking bytes inside borrowed literals" {
+    let pdf = one_page_ascii_show_pdf(b"(BT Tj ET)")
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"BT Tj ET\n\x0c")
+}
+
+test "decodes escaped delimiters and backslashes in literal text" {
+    let pdf = one_page_ascii_show_pdf(b"(A\\(B\\)\\\\C)")
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"A(B)\\C\n\x0c")
+}
+
+test "preserves unescaped CR LF and CRLF bytes in literal text" {
+    let pdf = one_page_ascii_show_pdf(b"(A\r\nB\rC\nD)")
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"A\r\nB\rC\nD\n\x0c")
+}
+
+test "borrows unescaped literal contents without changing decode scratch" {
+    let data = b"(borrowed)"
+    let scanner = TextScanner { pos: 0u64, tokens: 0u64 }
+    let token = next_text_token(mut scanner, data)?
+    let decoder = FontDecoder { map: .None, cid_map: .None, requires_map: false }
+    let decoded = std.bytes.Bytes.new()
+    decoded.push_bytes(b"keep")
+    let out = std.bytes.Bytes.new()
+
+    append_text_token(data, token, decoder, mut decoded, mut out)?
+    assert std.bytes.eq(out.view_of(), b"borrowed")
+    assert std.bytes.eq(decoded.view_of(), b"keep")
+}
+
+test "retains escaped newline and octal literal decoding semantics" {
+    let operand = std.bytes.Bytes.new()
+    operand.push_byte('(')
+    operand.push_bytes(b"A\\nB\\rC")
+    operand.push_byte('\\')
+    operand.push_byte(10u8)
+    operand.push_byte('D')
+    operand.push_byte('\\')
+    operand.push_byte(13u8)
+    operand.push_byte(10u8)
+    operand.push_bytes(b"E\\7\\10\\101Z\\q)")
+    let pdf = one_page_ascii_show_pdf(operand.view_of())
+    let text = extract_text(pdf.view_of())?
+    let expected = std.bytes.Bytes.new()
+    expected.push_bytes(b"A\nB\rCDE")
+    expected.push_byte(7u8)
+    expected.push_byte(8u8)
+    expected.push_bytes(b"AZq\n\x0c")
+    assert std.bytes.eq(text.view_of(), expected.view_of())
+}
+
+test "maps high-byte literal contents as composite Type0 codes" {
+    let literal = std.bytes.Bytes.new()
+    literal.push_bytes(b"\x80\x01\x80\x02")
+    let pdf = one_page_type0_literal_pdf(literal.view_of())
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"\xD9\x85\xD8\xA8\n\x0c")
+}
+
+test "keeps odd-nibble hexadecimal text decoding unchanged" {
+    let pdf = one_page_ascii_show_pdf(b"<41 4>")
+    let text = extract_text(pdf.view_of())?
+    assert std.bytes.eq(text.view_of(), b"A@\n\x0c")
+}
+
+test "rejects invalid hexadecimal text at the same source byte" {
+    let data = b"<4G>"
+    let scanner = TextScanner { pos: 0u64, tokens: 0u64 }
+    let token = next_text_token(mut scanner, data)?
+    let decoded = std.bytes.Bytes.new()
+    let rejected = try {
+        decode_text_string(data, token, mut decoded)?
+        false
+    } catch {
+        Error.MalformedString { offset } => offset == 2u64,
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "rejects unterminated literal tokens before decoding" {
+    let scanner = TextScanner { pos: 0u64, tokens: 0u64 }
+    let data = b"(unfinished"
+    let token = next_text_token(mut scanner, data)?
+    assert token.kind is TextTokenKind.Literal
+    assert !token.closed
+    let decoded = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    let decoder = FontDecoder { map: .None, cid_map: .None, requires_map: false }
+    let rejected = try {
+        append_text_token(data, token, decoder, mut decoded, mut out)?
+        false
+    } catch {
+        Error.MalformedString { offset } => offset == 1u64,
+        e => fail e,
+    }
+    assert rejected
 }
 
 test "classifies unsupported font mappings without exposing document bytes" {
