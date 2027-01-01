@@ -8,43 +8,45 @@ A performance-first, multilingual PDF extraction engine being built entirely in 
 [![Language: Blood](https://img.shields.io/badge/language-Blood-b91c1c)](https://github.com/anomalyco/blood)
 [![Status: Pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](ROADMAP.md)
 
-> **Status:** Initial native development. The CLI handles simple 7-bit text from single-byte fonts and a narrow Type0/CID path covered by synthetic fixtures. That path supports direct `/ToUnicode` plus source-code segmentation and CID validation through `Identity-H`/`Identity-V` or bounded embedded Encoding CMaps. No binaries or Python package are released. Synthetic smoke timings exist; real-corpus and competitive results are not yet representative support evidence.
+> **Status:** Project HyperSpeed is the active, performance-only MVP. Feature expansion is frozen; existing behavior and safety checks remain in scope. The current CLI supports a limited native content-order extraction path. No binaries or bindings are released, and no competitor comparison or performance-leadership claim has been established.
 
-The current CLI path uses the pinned Blood package for PDF container, page and stream primitives, then runs GlyphJet's native content reader. It emits content-stream-order UTF-8 for supported simple-font ASCII and Type0/CID text with a valid direct `/ToUnicode` CMap. Type0 source codes are segmented from the Encoding CMap and mapped to CIDs. Image XObjects are skipped, and nested Form XObjects are traversed with their own or inherited resources under depth and work limits. Text inside images is not recognized. GID resolution, predefined and inherited Encoding CMaps, font arbitration, embedded-font recovery, positioned output and reading-order reconstruction remain unsupported. Missing or malformed mappings are reported rather than returned as raw bytes. See [build instructions and the support boundary](docs/BUILDING.md).
+The CLI uses the pinned Blood package for PDF container, page and stream primitives, then runs GlyphJet's native content reader. It emits UTF-8 in content-stream traversal order for supported simple-font ASCII and Type0/CID text with a direct `/ToUnicode` map. Type0 source codes are segmented using `Identity-H`, `Identity-V`, or a bounded embedded Encoding CMap and validated against CIDs. Image XObjects are skipped; nested Forms use scoped or inherited resources and bounded traversal. Missing or malformed mappings fail explicitly. This is not logical reading-order reconstruction, OCR, layout, table extraction, or font recovery. See [the verified build and support boundary](docs/BUILDING.md).
 
-GlyphJet aims to make native PDF extraction exceptionally fast without sacrificing the fidelity of text, numbers, reading order or tables. It is designed for documents across languages, scripts, writing directions and font encodings.
+The MVP optimizes only this existing supported extraction contract. It must not become faster by omitting decoding, validation, traversal, diagnostics, or resource limits.
 
-## Why GlyphJet?
+## HyperSpeed MVP
 
-A PDF can display perfectly while its text layer contains misleading Unicode mappings, reordered glyphs or fragmented words. Returning plausible text is not enough for document search, financial processing or retrieval-augmented generation.
+The engineering goal is the fastest native PDF text extraction available within independently verified support and byte-for-byte output-equivalence boundaries. This is an ambition, not a current result.
 
-GlyphJet is designed around three principles:
+The reproduced synthetic starting workload is a generated Type0 PDF with 1,000 repeated two-byte codes and an independent UTF-8 gold file:
 
-- **Native performance:** a small Blood runtime, compact data structures, lazy object resolution, shared font maps, adaptive parallelism and profile-driven optimization.
-- **Faithful reconstruction:** PDF CMaps, CID fonts, embedded-font evidence, mixed-direction text, positioning and source-established Unicode controls.
-- **Verifiable output:** preserve source occurrence identity, expose unresolved content and measure extraction quality alongside speed.
+| Measure | Reproduced baseline |
+| --- | ---: |
+| Input / output | 4,963 / 2,002 bytes |
+| Median of five process medians | 17.187 μs per in-memory extraction |
+| Allocations / heap bytes | 41 / 24,064 per extraction |
 
-## Planned capabilities
+The output matched the generator's independent gold in all five release-process runs. The earlier 17.304 μs result remains historical; this small rerun does not establish an improvement. Input reading and process startup are excluded. The workload has no embedded font and is not representative throughput evidence. See [the benchmark protocol and raw measurement details](docs/BENCHMARKS.md).
 
-| Capability | Scope |
-| --- | --- |
-| Native Multilingual Core | Initial release |
-| Unicode Correctness Suite | Initial release acceptance |
-| Native text and positioned JSON | Initial release |
-| ToUnicode, subset Encoding CMaps, Type0/CID fonts | In progress |
-| Bidirectional Text Reconstruction | Initial release |
-| Intelligent Font Recovery | Subsequent recovery milestone |
-| Multilingual Font Recovery Registry | Subsequent recovery milestone |
-| Font arbitration, reverse cmap, GSUB-derived recovery and fingerprints | Subsequent recovery milestone |
-| Layout, vector tables and character-to-cell lineage | Subsequent structural milestone |
-| Markdown and HTML | After structural acceptance |
-| Native CLI and library | Initial release |
-| Python bindings | After native API stabilization |
+Internal performance targets are **not achieved results**: below 12 μs, fewer than 20 allocations, and below 16 KiB allocated per synthetic extraction for the first target tier; more aggressive tiers are recorded in the roadmap. No competitor leaderboard or equivalent-output leadership evidence exists yet.
 
-The runtime will not depend on MuPDF, PDFium, OCR, LLMs or a foreign-language PDF engine. Other tools may be used for fixture generation, validation and competitive benchmarking. Image XObjects are not OCR'd; image-only pages do not yield recognized text.
+The five confidential local PDFs are used only for profiling and protected output-regression comparisons. Their files, outputs, names, metadata, hashes, and measurements remain under ignored `benchmarks/data/` and `benchmarks/local/`; they are not independent correctness gold.
 
-## Architecture
+## Deferred post-MVP roadmap
 
+The following work is preserved for a later, explicitly authorized phase and is not an active development objective:
+
+- Broader Unicode/CMap support, predefined and inherited maps, additional fonts, widths, GID resolution, font recovery, and multilingual font registries.
+- Positioned glyphs, text-state event preservation, logical RTL/BiDi reconstruction, source-occurrence accounting, marked content, and `ActualText`.
+- Layout, reading order, tables, Markdown, HTML, and additional structured output.
+- Expanded fuzzing and malformed-document recovery beyond maintaining current safety behavior.
+- Python, Node.js, WASM, cross-platform packaging, and other distribution work.
+
+The runtime has no OCR, LLM, or foreign-language PDF parser fallback. Development tools may be used for performance measurement and equivalent-output comparisons. Image-only pages do not yield recognized text.
+
+## Longer-term design direction
+
+This diagram describes deferred architecture, not current implementation scope:
 ```mermaid
 flowchart TD
     A[PDF bytes] --> B[Bounded container parser]
@@ -61,7 +63,7 @@ flowchart TD
 
 The engine will reuse the smallest suitable, license-cleared upstream mechanisms rather than fork a general-purpose PDF toolkit.
 
-## Current developer experience
+## Build and run
 
 On Windows x64, with the pinned prerequisites configured:
 

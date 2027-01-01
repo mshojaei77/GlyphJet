@@ -1,73 +1,83 @@
 # Roadmap
 
-Status: foundation in progress. The initial ASCII CLI slice remains supported. Bounded ToUnicode `bfchar`/`bfrange` decoding now works with Identity-H/V and embedded Encoding CMaps using codespaces, `cidchar`, and `cidrange`; independent synthetic tests keep source-code length, CID, and Unicode lookup distinct. Image XObjects are identified and skipped; text surrounding them continues to extract. Nested Form XObjects are traversed with scoped or inherited resources, and cycle, depth, invocation, stream-byte and token work are bounded. General composite-font support remains incomplete: predefined and inherited CMaps, GID resolution, widths, embedded-font recovery, source occurrence inventory, positioning and RTL reconstruction are not implemented. Synthetic smoke timing is not representative or competitive evidence.
+## Active MVP — Project HyperSpeed
 
-## 0 — Foundation
+**This is the only active development objective.** Freeze feature expansion while optimizing the existing native, content-order text extraction path. Preserve all implemented behavior, diagnostics, tests, and resource/safety limits. Do not claim reading-order reconstruction, layout, tables, OCR, font recovery, or equivalent capabilities.
 
-- [x] Resolve Blood v0.0.28 to commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`; pin compiler and `pdf` dependency. Verify native Windows x64 test/build commands.
-- [x] Establish a minimal native API and CLI; build and run the Windows x64 executable.
-- [x] Add an independent synthetic one-page ASCII PDF fixture and a regression test for extraction and rejection of raw non-ASCII bytes.
-- [x] Add a reproducible native in-memory extraction benchmark driver and synthetic Type0 fixture generator; no real-font or competitive performance claim is established.
-- [x] Parse bounded embedded Encoding CMaps with mixed-width codespaces, `cidchar`, and `cidrange`; support `Identity-H` and `Identity-V` source-to-CID mapping.
-- [x] Identify and skip image XObjects without stopping extraction of surrounding text; classify unsupported XObject subtypes explicitly.
-- [x] Traverse repeated and nested Form XObjects with own/inherited resource scope and explicit cycle/depth/work bounds.
-- [ ] Expand the fixture generator and baseline adapters; measure baseline parsing, extraction and failures.
-- [ ] Review each proposed upstream file, asset and license before porting; update the provenance ledger.
-- [ ] Measure baseline container parsing and extraction, including failures.
+The performance goal is leadership only within independently verified support and output-equivalence boundaries. It is an ambition, not an achieved result.
 
-Gate: build and test invocations and one independently specified expected output are documented. Reproducible cross-build checks and baseline measurements remain pending.
+### Baseline and execution
 
-## 0.1 — Native Multilingual Core
+- [x] Reproduce the synthetic 1,000-code Type0 baseline on Windows x64 with Blood 0.0.28 and LLVM 23.1.7: 4,963 input bytes, 2,002 output bytes, five-process median of process medians 17.187 μs, 41 allocations, and 24,064 heap bytes per extraction.
+- [x] Preserve the starting CLI output bytes for all five confidential local PDFs and collect three in-memory benchmark runs per PDF. These are private regression baselines, not independent gold or public performance evidence.
+- [ ] Establish coarse stage costs and identify the first repeatable hotspot. Record unavailable hardware counters and profiling limitations; do not guess at a hotspot.
+- [ ] Extend the existing harness with deterministic public workloads for the current support boundary: tiny/simple text, Type0 fixed-width, sparse/dense CMaps, shared/multiple fonts, compressed/uncompressed content, repeated Forms, large page counts, and bounded rejection. Keep generated combinations for held-out checks.
+- [ ] Attribute allocations and copying to the current implementation; remove only measured waste while preserving behavior and safety.
+- [ ] Optimize the measured bottleneck, one isolated experiment at a time. Re-run the synthetic workload, representative generated workloads, and all five private output-equivalence checks.
+- [ ] Evaluate the supported Windows compiler/CPU configurations and available single-core/multicore paths only where measurements justify the work.
+- [ ] Run pinned, closest-equivalent native extraction modes in available competitor adapters; publish only independently validated and reproducible comparisons.
+- [ ] Publish verified release artifacts and exact benchmark scope only after the performance and output-equivalence evidence supports them.
 
-- [ ] Reuse Blood container and font facilities where correct; enforce bounded object, stream and CMap work.
-- [ ] Complete length-aware ToUnicode and Encoding CMaps, `usecmap` inheritance, predefined maps, CID/GID resolution, simple-font encodings and width lookup.
-- [ ] Decode Unicode sequences, surrogate pairs and ligatures without silent loss.
-- [ ] Establish the Unicode Correctness Suite with independent gold fixtures and protected clean regressions.
-- [ ] Complete text state and transformation interpretation, preserve TJ numeric operands, and implement marked content/ActualText.
-- [ ] Preserve occurrence identities, positioned glyphs and explicit unresolved mappings.
-- [ ] Implement Bidirectional Text Reconstruction with clusters, geometry, mixed-direction numeric runs, word boundaries and source-control preservation.
-- [ ] Deliver CLI and native API for plain text and positioned JSON.
+### Performance targets (not results)
 
-Gate: exact results on declared recoverable gold fixtures, zero silent omission or false repair on protected fixtures, bounded failure on unsupported input, and reproducible timing. No OCR or foreign parser fallback.
+| Tier | Synthetic latency | Allocations | Allocated heap |
+| --- | ---: | ---: | ---: |
+| Starting reference | 17.304 μs historical; 17.187 μs reproduced | 41 | 24,064 B |
+| Target 1 | < 12 μs | < 20 | < 16 KiB |
+| Target 2 | < 8 μs | < 10 | < 8 KiB |
+| Target 3 | < 5 μs | — | — |
+| Stretch | < 3 μs | < 5 | Approach necessary storage floor |
 
-## 0.2 — Intelligent Font Recovery
+The reproduced measurement matches the independent synthetic gold. It does not establish representative throughput, a speedup, or leadership. Every accepted optimization must pass existing regressions and safety checks, preserve private starting outputs byte-for-byte unless an independently verified correctness fix is approved, and beat repeated-run noise without meaningful regressions on other supported workloads.
 
-- [ ] Reverse cmap candidate sets, stale-map detection and independently specified mapping arbitration.
-- [ ] Build the Multilingual Font Recovery Registry from licensed fonts, digests, candidate sequences and provenance.
-- [ ] GSUB-derived candidates and exact outline fingerprints; bounded approximate matching only if validated.
-- [ ] Extend support for difficult subset fonts, CFF and legacy fonts according to measured demand.
+## Deferred post-MVP roadmap
 
-Gate: independently labeled recovery precision/recall and coverage; no regressions on clean protected fixtures; ambiguous mappings remain unresolved.
+The items below preserve the broader product roadmap. They are frozen, not canceled; none is an active task until the user explicitly authorizes feature development. Existing implementations remain intact.
 
-## 0.3 — Structural intelligence
+### Foundation — existing support
 
-- [ ] Layout, reading order, paragraphs, headings and columns.
-- [ ] Vector rule consolidation and grid candidates; geometry-supported borderless tables.
-- [ ] Character-to-cell lineage, merged cells, observed empty vs unresolved cells, exclusive structural ownership.
-- [ ] JSON, conservative Markdown and HTML serialization; source preservation on unsupported topology.
+- [x] Pin Blood v0.0.28 and the `pdf` dependency; verify the native Windows x64 build/test path.
+- [x] Provide a minimal native API and CLI.
+- [x] Support simple-font 7-bit ASCII and a bounded Type0/CID path with direct ToUnicode maps, Identity-H/V, and embedded Encoding-CMap codespaces, `cidchar`, and `cidrange`.
+- [x] Skip image XObjects while continuing surrounding text.
+- [x] Traverse repeated and nested Forms with own/inherited resources and explicit cycle, depth, invocation, token, and decoded-byte limits.
+- [x] Keep independent synthetic regressions for supported behavior and bounded failures.
 
-Gate: exact cell values and assignments on supported gold tables, no duplicated or unexplained source occurrences, honest representability diagnostics.
+### Native multilingual core — deferred
 
-## 0.4 — Performance and reliability
+- [ ] Complete ToUnicode and Encoding CMaps, including inheritance and predefined maps; add simple-font encodings, CID/GID resolution, and width lookup.
+- [ ] Decode Unicode sequences, surrogate pairs, and ligatures without silent loss.
+- [ ] Establish independent multilingual gold fixtures and protected clean-map regressions.
+- [ ] Interpret full text state and transformations; preserve TJ numeric operands and implement marked content/ActualText.
+- [ ] Preserve source occurrence identities, positioned glyphs, and explicit unresolved mappings.
+- [ ] Implement logical/visual RTL reconstruction with clusters, geometry, mixed-direction numeric runs, boundaries, and source controls.
+- [ ] Expand the native API/CLI output contract beyond current content-order UTF-8.
 
-- [ ] Profile cold/warm latency, batch throughput, memory and quality for each equivalent workload.
-- [ ] Benchmark sparse/dense/paged CMaps, compact glyph storage, fused interpretation, buffer reuse, SIMD and adaptive concurrency.
-- [ ] Expand malformed-file corpus, fuzzing and bounded recovery; no uncontrolled crashes or hangs in the published suite.
-- [ ] Optional content-addressed cache only if repeat-ingestion measurements justify it.
-- [ ] Publish raw measurements, environment, corpus manifests, failures and reproduction commands.
+### Intelligent font recovery — deferred
 
-Gate: report observed wins and losses; never relax quality or coverage to claim speed leadership.
+- [ ] Add reverse-cmap candidate sets, stale-map detection, and independently specified mapping arbitration.
+- [ ] Build a licensed multilingual font registry with digests, versions, GIDs, candidate sequences, metrics, fingerprints, and provenance.
+- [ ] Evaluate GSUB-derived candidates and exact outline fingerprints; allow approximate matching only with independent validation.
+- [ ] Add difficult subset, CFF, and legacy font support according to measured demand.
 
-## 0.5 — Distribution
+### Structural intelligence — deferred
 
-- [ ] Stabilize native API and CLI; verify platform and CPU compatibility.
-- [ ] Evaluate C ABI and Python wheels; publish only tested artifacts.
-- [ ] Add integration examples and release process.
+- [ ] Add layout, reading order, paragraphs, headings, and columns.
+- [ ] Add vector-rule consolidation, grid candidates, and geometry-supported borderless tables.
+- [ ] Track character-to-cell lineage, merged cells, observed-empty versus unresolved cells, and exclusive structural ownership.
+- [ ] Add JSON, conservative Markdown, and HTML serialization without fabricating unsupported topology.
 
-## 1.0 — Stable extraction engine
+### Reliability and distribution — deferred
 
-Requires demonstrated correctness, robust input handling, documented support matrix, reproducible performance evidence and stable interfaces. No calendar commitment.
+- [ ] Expand malformed-file fuzzing and bounded recovery without weakening current safeguards.
+- [ ] Publish raw non-confidential performance data, environment, failures, and reproduction commands as equivalent-output evidence becomes available.
+- [ ] Stabilize and verify cross-platform API/CLI behavior; evaluate C ABI, Python bindings/wheels, Node.js bindings, and WASM.
+- [ ] Add integration examples and a release process.
+
+## Stable extraction engine
+
+The longer-term stable-engine milestone requires independently demonstrated correctness, robust input handling, a documented support matrix, reproducible performance evidence, and stable interfaces. No calendar commitment.
 
 ## Non-goals
 
-PDF editing, general rendering, OCR, hosted services, LLM repair, enterprise review workflow and vector databases.
+PDF editing, general rendering, OCR, hosted services, LLM repair, enterprise review workflows, and vector databases.

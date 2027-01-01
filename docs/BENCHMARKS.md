@@ -56,6 +56,16 @@ After adding nested Form traversal, document-wide token accounting and a cumulat
 
 The median is 0.3% higher than the preceding 17.246 μs sample, on a fixture that does not invoke a Form. This is an observed difference between small sequential samples, not a paired attribution or a general performance conclusion. The output still matched gold in every run; raw results remain ignored locally.
 
+### Reproduced HyperSpeed starting baseline
+
+At commit `4cdeba2`, the same generated fixture and independent gold were run in five fresh release processes on Windows x64 with Blood 0.0.28 and LLVM 23.1.7, on an Intel Core i7-13650HX. Each process collected 15 timed samples at 512 iterations per sample (7,680 timed extractions). All outputs matched the 2,002-byte gold exactly.
+
+Per-process medians were 17.187, 17.292, 17.471, 17.147 and 17.125 μs/extraction; the median of those five medians was **17.187 μs**. Every process reported **41 allocations and 24,064 heap bytes per extraction**. Peak working set across the five benchmark processes was 4.61–4.62 MB.
+
+This reproduces the workload and resource-count baseline; it does not establish an improvement over the earlier 17.304 μs run, representative throughput, or competitive leadership. The PDF has no embedded font and repeats one mapping. Raw synthetic process reports are kept locally and ignored by Git.
+
+Project HyperSpeed is now the performance-only MVP. The timed contract remains the existing supported content-order UTF-8 extraction path; no feature expansion is included in the timed workload. Existing output, failure behavior, and resource limits remain required. Private-corpus performance and output-equivalence records are local only and are not independent correctness evidence.
+
 ## Optimization experiments
 
 | Experiment | Compare | Measure |
