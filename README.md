@@ -8,7 +8,7 @@ A performance-first, multilingual PDF extraction engine being built entirely in 
 [![Language: Blood](https://img.shields.io/badge/language-Blood-b91c1c)](https://github.com/anomalyco/blood)
 [![Status: Pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](ROADMAP.md)
 
-> **Status:** Project HyperSpeed is the active, performance-only MVP. Feature expansion is frozen; existing behavior and safety checks remain in scope. The current CLI supports a limited native content-order extraction path. No binaries or bindings are released, and no competitor comparison or performance-leadership claim has been established.
+> **Status:** Project HyperSpeed is the active, performance-only MVP. Feature expansion is frozen; existing behavior and safety checks remain in scope. The current CLI supports a limited native content-order extraction path. A partial generated pypdf baseline is recorded, but no representative corpus comparison or performance-leadership claim has been established. No binaries or bindings are released.
 
 The CLI uses the pinned Blood package for PDF container, page and stream primitives, then runs GlyphJet's native content reader. It emits UTF-8 in content-stream traversal order for supported simple-font ASCII and Type0/CID text with a direct `/ToUnicode` map. Type0 source codes are segmented using `Identity-H`, `Identity-V`, or a bounded embedded Encoding CMap and validated against CIDs. Image XObjects are skipped; nested Forms use scoped or inherited resources and bounded traversal. Missing or malformed mappings fail explicitly. This is not logical reading-order reconstruction, OCR, layout, table extraction, or font recovery. See [the verified build and support boundary](docs/BUILDING.md).
 

@@ -1,6 +1,6 @@
 # Benchmark protocol
 
-The native smoke driver has produced synthetic timings, but no independent real-corpus gold or competitive leaderboard exists yet. All targets are goals, not predictions.
+The native smoke driver has produced synthetic timings, and a partial exact-output pypdf comparison now covers 11 generated workloads. No independent real-corpus gold or competitive leaderboard exists yet. All targets are goals, not predictions.
 
 ## Workloads
 
@@ -75,6 +75,20 @@ The H02 path uses the scanner's existing literal walk to record whether an escap
 The committed scratch-buffer build at `94d41d8` was compared with the borrowed-span build in 20 interleaved release-process pairs for each of 12 successful generated workloads. Every process checked its complete output against independent gold: 480 exact-gold passes. The median of paired baseline/candidate latency ratios was 1.200 for a 1,024-byte literal operand (process medians 4.156 μs to 3.408 μs), 1.054 for 1,024 one-byte literal operands (29.262 μs to 27.942 μs), and 1.040 for 128 two-byte Type0 codes in a literal (13.422 μs to 13.016 μs). The corresponding allocations changed 27→22, 23→22, and 435→432; allocated heap changed 18,670→16,646 B, 22,365→22,293 B, and 40,856→40,384 B. The other nine workload families had paired median ratios from 0.999 to 1.023; allocation and heap counts were unchanged except for the tiny simple-font literal, which changed 18→17 allocations and 11,230→11,158 B.
 
 Two helper-based variants were rejected during a 10-pair screen. Both improved the long literal, but the forced-inline helper measured a baseline/candidate ratio of 0.827 on the sparse Type0 hexadecimal control and 0.951 on the Type0 literal. Keeping one mapping dispatch after selecting the borrowed or decoded span removed those observed regressions. These results apply to the generated Windows x64 workloads and do not establish general throughput or competitive leadership.
+
+### First partial competitor baseline: pypdf
+
+The installed pypdf 7.3.1 (BSD-3-Clause) baseline uses `PdfReader(strict=True)` and plain `PageObject.extract_text`, then appends GlyphJet's `LF + form-feed` page terminator. It does not normalize page text. This adapter matched independent gold for 11 of the 12 successful generated workloads. The repeated-Form workload produced 385 bytes against 258 gold bytes, so it was recorded as ineligible and not timed. No runtime dependency was added.
+
+On Windows 11 Pro x64 with an Intel Core i7-13650HX, Python 3.11.0, Blood 0.0.28 and LLVM 23.1.7, 10 interleaved process pairs were run for each eligible workload. Every pypdf and GlyphJet process checked complete output against gold before timing; the timed region excludes process startup and file I/O and includes a fresh in-memory parse, extraction and output materialization. pypdf used 15 samples of 16 extractions per sample. The median of paired pypdf/GlyphJet process-median ratios ranged from 55.5× (dense Type0 CMap) to 646.6× (128 pages). Other ratios were 184.0× for tiny simple-font text, 181.3× for a long literal, 269.9× for fragmented literals, 59.6× for Type0 literal codes, 99.1× for sparse Type0, 106.7× for a shared font, 107.2× for multiple fonts, 100.5× for uncompressed content and 96.0× for compressed content.
+
+These are local synthetic results for an exact-output subset, not a representative-corpus ranking or a leadership claim. The installed Poppler `pdftotext 26.09.0 -raw` was not timed because its tested output differed from gold, including a 78-byte result for the 1,024-byte literal and a directional control in Type0 text. Reproduce the pypdf comparison with:
+
+```powershell
+python .\benchmarks\generate_workloads.py .\build\hyperspeed-workloads
+blood build glyphjet.bench.main -o .\build\glyphjet-bench.exe --release
+python .\benchmarks\compare_pypdf.py --glyphjet .\build\glyphjet-bench.exe --workloads .\build\hyperspeed-workloads --runs 10 --samples 15 --iterations 16 --output .\build\pypdf-comparison.json
+```
 
 ### Recorded smoke run
 
