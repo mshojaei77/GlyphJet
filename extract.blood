@@ -988,6 +988,25 @@ priv fn extract_content_bytes(
     }
 }
 
+priv fn can_borrow_raw_stream(
+    data_src: pdf.SpanSrc,
+    arena: pdf.ObjArena,
+    filter_opt: Option<pdf.ObjId>,
+) -> bool {
+    let main_source = match data_src {
+        .Main => true,
+        .Pool | .ObjStm => false,
+    }
+    if !main_source { return false }
+    match filter_opt {
+        .None => true,
+        .Some(filter_id) => match pdf.arena_get(arena, filter_id) {
+            .Array { len: 0u32, .. } => true,
+            _ => false,
+        },
+    }
+}
+
 priv fn extract_content_object(
     data: [u8],
     mut doc: pdf.Doc,
@@ -1007,15 +1026,14 @@ priv fn extract_content_object(
     let .Stream { dict, data_src, data_start, data_len } = pdf.arena_get(doc.arena, resolved) else {
         fail .InvalidStream { obj_num: 0u64 }
     }
-    let source = match data_src {
-        .Main => data,
-        .Pool => doc.arena.pool(),
-        .ObjStm => doc.objstm_pool.view_of(),
+    let source_len = match data_src {
+        .Main => data.len(),
+        .Pool => doc.arena.pool().len(),
+        .ObjStm => doc.objstm_pool.view_of().len(),
     }
-    if data_start > source.len() || data_len > source.len() - data_start {
+    if data_start > source_len || data_len > source_len - data_start {
         fail .InvalidStream { obj_num: 0u64 }
     }
-    let raw = source[data_start..data_start + data_len]
     if state.content_bytes >= state.max_content_bytes {
         fail pdf.Error.LimitExceeded { what: "GlyphJet cumulative content streams" }
     }
@@ -1026,14 +1044,31 @@ priv fn extract_content_object(
         pdf.MAX_STREAM_DECODE
     }
     let decode_start = if state.profile_enabled { std.perf.now_ns() } else { 0u64 }
-    let decoded = pdf.decode_stream_with_dict(
-        data,
-        doc.arena,
-        doc.objstm_pool.view_of(),
-        dict,
-        raw,
-        decode_limit,
-    )?
+    let filter_opt = pdf.dict_get(data, doc.arena, doc.objstm_pool.view_of(), dict, "Filter")
+    let decoded_storage: Vec<u8> = []
+    let decoded = if can_borrow_raw_stream(data_src, doc.arena, filter_opt) {
+        let raw = data[data_start..data_start + data_len]
+        if raw.len() > decode_limit {
+            fail pdf.Error.LimitExceeded { what: "stream length" }
+        }
+        raw
+    } else {
+        let source = match data_src {
+            .Main => data,
+            .Pool => doc.arena.pool(),
+            .ObjStm => doc.objstm_pool.view_of(),
+        }
+        let raw = source[data_start..data_start + data_len]
+        decoded_storage = pdf.decode_stream_with_dict(
+            data,
+            doc.arena,
+            doc.objstm_pool.view_of(),
+            dict,
+            raw,
+            decode_limit,
+        )?
+        decoded_storage.view_of()
+    }
     if state.profile_enabled {
         state.profile_values[PROFILE_STREAM_DECOMPRESSION_NS] +=
             std.perf.now_ns() - decode_start
@@ -1049,7 +1084,7 @@ priv fn extract_content_object(
         data,
         mut doc,
         resources_id,
-        decoded.view_of(),
+        decoded,
         mut state,
         mut text_scratch,
         form_depth,

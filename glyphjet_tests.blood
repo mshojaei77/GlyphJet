@@ -588,6 +588,38 @@ test "accepts content streams whose cumulative bytes equal the configured limit"
     assert std.bytes.eq(text.view_of(), b"\n\x0c")
 }
 
+test "preserves the per-stream length error for borrowed content bytes" {
+    let pdf = one_page_ascii_pdf()
+    let rejected = try {
+        let _ = extract_text_with_content_limit(pdf.view_of(), 1u64)?
+        false
+    } catch {
+        pdf.Error.LimitExceeded { what } => what == "stream length",
+        e => fail e,
+    }
+    assert rejected
+}
+
+test "borrows only main-source streams without effective filters" {
+    let arena = pdf.ObjArena.new()
+    let empty_filter = pdf.arena_push(
+        mut arena,
+        .Array { start: 0u32, len: 0u32 },
+    )?
+    let nonempty_filter = pdf.arena_push(
+        mut arena,
+        .Array { start: 0u32, len: 1u32 },
+    )?
+    let invalid_filter = pdf.arena_push(mut arena, .Int(0))?
+
+    assert can_borrow_raw_stream(.Main, arena, .None)
+    assert can_borrow_raw_stream(.Main, arena, .Some(empty_filter))
+    assert !can_borrow_raw_stream(.Main, arena, .Some(nonempty_filter))
+    assert !can_borrow_raw_stream(.Main, arena, .Some(invalid_filter))
+    assert !can_borrow_raw_stream(.Pool, arena, .None)
+    assert !can_borrow_raw_stream(.ObjStm, arena, .Some(empty_filter))
+}
+
 test "rejects a malformed Form XObject rather than skipping it" {
     let pdf = one_page_image_xobject_pdf()
     let subtype = std.bytes.find(pdf.view_of(), 0u64, pdf.len(), b"/Subtype /Image")

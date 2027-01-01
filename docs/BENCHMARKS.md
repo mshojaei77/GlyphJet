@@ -76,6 +76,19 @@ The committed scratch-buffer build at `94d41d8` was compared with the borrowed-s
 
 Two helper-based variants were rejected during a 10-pair screen. Both improved the long literal, but the forced-inline helper measured a baseline/candidate ratio of 0.827 on the sparse Type0 hexadecimal control and 0.951 on the Type0 literal. Keeping one mapping dispatch after selecting the borrowed or decoded span removed those observed regressions. These results apply to the generated Windows x64 workloads and do not establish general throughput or competitive leadership.
 
+### Borrowed bytes for unfiltered content streams
+
+The pinned PDF decoder materializes an owned copy even when a stream has no `/Filter` or an empty filter array. H03 borrows only from the stable original PDF input for those two cases. Filtered streams and streams whose data source is not the original input still use the existing PDF decoder. The borrowed path preserves the decoder's per-stream size error, the cumulative content-byte budget, and the same content interpreter and profiling byte counts.
+
+On Windows 11 Pro x64 with an Intel Core i7-13650HX, Blood 0.0.28 and LLVM 23.1.7, the H02 build at `0643738` and the H03 candidate were compared in 20 alternating release-process pairs for each of the 12 successful generated workloads. Every process compared its complete extraction to independent gold: 480 exact-gold passes. The median paired baseline/candidate latency ratios ranged from 0.986 to 1.027; small differences are not treated as general speedups or regressions. On the 128-page shared-content workload, process medians were 94.952 μs and 92.737 μs (ratio 1.027); allocations changed from 183 to 55 and allocated heap from 231,512 B to 223,320 B. On 128 repeated Form invocations, medians were 38.628 μs and 38.133 μs (ratio 1.016), allocations changed from 420 to 291, and heap from 30,401 B to 21,177 B. The two 1,024-byte literal-stream workloads each dropped one allocation; their paired median ratios were 1.002 and 1.010, with heap changing from 16,646 B to 15,102 B and from 22,293 B to 15,102 B. Allocation counts fell in 11 workloads and were unchanged for compressed content. All five confidential local PDFs also matched their saved byte-for-byte outputs; those paths and records remain private and are not correctness gold.
+
+Reproduce the paired comparison after building the baseline and candidate benchmark executables from their respective source revisions:
+
+```powershell
+python .\benchmarks\generate_workloads.py .\build\hyperspeed-workloads
+python .\benchmarks\compare_native.py --baseline .\build\glyphjet-h02.exe --candidate .\build\glyphjet-h03.exe --workloads .\build\hyperspeed-workloads --runs 20 --output .\build\h03-stream-borrow.json
+```
+
 ### First partial competitor baseline: pypdf
 
 The installed pypdf 7.3.1 (BSD-3-Clause) baseline uses `PdfReader(strict=True)` and plain `PageObject.extract_text`, then appends GlyphJet's `LF + form-feed` page terminator. It does not normalize page text. This adapter matched independent gold for 11 of the 12 successful generated workloads. The repeated-Form workload produced 385 bytes against 258 gold bytes, so it was recorded as ineligible and not timed. No runtime dependency was added.
